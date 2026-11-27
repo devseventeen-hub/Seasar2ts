@@ -48,6 +48,12 @@ class S2HierarchicalContainer {
         return child;
     }
     /**
+     * 子コンテナが存在するか判定
+     */
+    hasChild(name) {
+        return this.children.has(name);
+    }
+    /**
      * 名前から子コンテナを取得
      */
     getChild(name) {
@@ -82,6 +88,12 @@ class S2HierarchicalContainer {
      */
     bind(token) {
         return this.container.bind(token);
+    }
+    /**
+     * コンポーネントを再バインド (既存のバインディングを上書き)
+     */
+    rebind(token) {
+        return this.container.rebind(token);
     }
     /**
      * 指定ディレクトリ配下のクラスをこのコンテナに自動登録する

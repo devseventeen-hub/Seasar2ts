@@ -56,6 +56,13 @@ export class S2HierarchicalContainer {
   }
 
   /**
+   * 子コンテナが存在するか判定
+   */
+  hasChild(name: string): boolean {
+    return this.children.has(name);
+  }
+
+  /**
    * 名前から子コンテナを取得
    */
   getChild(name: string): S2HierarchicalContainer | undefined {
@@ -95,6 +102,13 @@ export class S2HierarchicalContainer {
    */
   bind<T>(token: interfaces.ServiceIdentifier<T>): interfaces.BindingToSyntax<T> {
     return this.container.bind<T>(token);
+  }
+
+  /**
+   * コンポーネントを再バインド (既存のバインディングを上書き)
+   */
+  rebind<T>(token: interfaces.ServiceIdentifier<T>): interfaces.BindingToSyntax<T> {
+    return this.container.rebind<T>(token);
   }
 
   /**

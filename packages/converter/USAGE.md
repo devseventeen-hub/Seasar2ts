@@ -25,9 +25,21 @@ source_dir/
 ### 2. Run the Converter
 Execute the converter CLI tool. The tool will analyze the Java AST, parse the dicon files, and generate the corresponding TypeScript code.
 
+#### A. Within this repository (Local Monorepo Development)
 ```bash
-# Example command (actual command may vary based on final CLI implementation)
+# Recommended: using npm run
+npm run convert -- -i ./source_dir -o ./output_dir
+
+# Or via direct node execution
+node packages/converter/dist/cli.js -i ./source_dir -o ./output_dir
+```
+
+#### B. When published to npm (External Projects)
+Once published to npm, you can run it directly without local installation:
+```bash
 npx @seasar2ts/converter --input ./source_dir --output ./output_dir
+# Or using the seasar2ts alias
+npx seasar2ts -i ./source_dir -o ./output_dir
 ```
 
 ### 3. Review Generated Code

@@ -4,8 +4,7 @@
   "private": true,
   "description": "Seasar2 / S2Dao regeneration framework and Java to TypeScript converter",
   "workspaces": [
-    "packages/*",
-    "examples/*"
+    "packages/*"
   ],
   "engines": {
     "node": ">=22.23.4"
@@ -13,6 +12,9 @@
   "scripts": {
     "build": "npm run build --workspace=@seasar2ts/core && npm run build --workspace=@seasar2ts/converter",
     "test": "npm run test --workspaces --if-present",
+    "test:demo": "vitest run demo/test",
+    "demo:verify": "bash demo/verify.sh",
+    "convert": "node packages/converter/dist/cli.js",
     "lint": "npm run lint --workspaces --if-present"
   },
   "keywords": [

@@ -30,3 +30,10 @@ export * from "./web";
 // Inversify 再エクスポート (利用側の利便性のため)
 export { injectable, inject, optional, named, tagged } from "inversify";
 export { Container } from "inversify";
+
+// Seasar2 / dicon compatible globals for missing classes at runtime
+import { TxInterceptor } from "./aop/txInterceptor";
+if (typeof globalThis !== "undefined") {
+  (globalThis as any).RequiredInterceptor = (globalThis as any).RequiredInterceptor || TxInterceptor;
+  (globalThis as any).BasicDataSource = (globalThis as any).BasicDataSource || class BasicDataSource {};
+}

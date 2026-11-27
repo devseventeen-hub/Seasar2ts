@@ -25,3 +25,16 @@ replay_pid*
 
 # node modules
 node_modules
+
+# Build & Test outputs
+**/dist/
+*.tsbuildinfo
+coverage/
+.vitest/
+**/temp-cli-test/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+

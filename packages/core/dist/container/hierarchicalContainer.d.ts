@@ -27,6 +27,10 @@ export declare class S2HierarchicalContainer {
      */
     createChild(name: string, options?: interfaces.ContainerOptions): S2HierarchicalContainer;
     /**
+     * 子コンテナが存在するか判定
+     */
+    hasChild(name: string): boolean;
+    /**
      * 名前から子コンテナを取得
      */
     getChild(name: string): S2HierarchicalContainer | undefined;
@@ -50,6 +54,10 @@ export declare class S2HierarchicalContainer {
      * コンポーネントをバインド
      */
     bind<T>(token: interfaces.ServiceIdentifier<T>): interfaces.BindingToSyntax<T>;
+    /**
+     * コンポーネントを再バインド (既存のバインディングを上書き)
+     */
+    rebind<T>(token: interfaces.ServiceIdentifier<T>): interfaces.BindingToSyntax<T>;
     /**
      * 指定ディレクトリ配下のクラスをこのコンテナに自動登録する
      */

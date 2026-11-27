@@ -48,11 +48,19 @@ program
     .name("seasar2ts")
     .description("Convert Seasar2/S2Dao Java assets to TypeScript")
     .version("0.1.0")
-    .requiredOption("-i, --input <dir>", "Input directory containing Java, dicon, and SQL files")
-    .requiredOption("-o, --output <dir>", "Output directory for generated TypeScript code and documentation")
+    .argument("[input]", "Input directory containing Java, dicon, and SQL files")
+    .argument("[output]", "Output directory for generated TypeScript code and documentation")
+    .option("-i, --input <dir>", "Input directory containing Java, dicon, and SQL files")
+    .option("-o, --output <dir>", "Output directory for generated TypeScript code and documentation")
     .option("--jar <path>", "Path to JavaParser CLI jar")
-    .action((options) => {
-    runConversion(options.input, options.output, options.jar);
+    .action((inputArg, outputArg, options) => {
+    const input = options.input || inputArg;
+    const output = options.output || outputArg;
+    if (!input || !output) {
+        console.error("error: required option '-i, --input <dir>' or positional arguments [input] [output] not specified");
+        process.exit(1);
+    }
+    runConversion(input, output, options.jar);
 });
 function runConversion(inputDir, outputDir, jarPath) {
     const resolvedInput = path.resolve(inputDir);
@@ -122,6 +130,21 @@ function runConversion(inputDir, outputDir, jarPath) {
         console.log(`  ✔ Copied SQL: ${path.relative(resolvedOutput, destSql)}`);
     }
     // 3. dicon からの TS 設定コード生成と DataSource 設定抽出
+    const classImports = {};
+    for (const ir of parsedClassIRs) {
+        let layerDir = "logic";
+        if (ir.layer === "entity")
+            layerDir = "entity";
+        else if (ir.layer === "dao")
+            layerDir = "dao";
+        else if (ir.layer === "action" || ir.layer === "form" || ir.layer === "dto")
+            layerDir = "action";
+        const relativeImport = `../${layerDir}/${ir.className}`;
+        classImports[ir.className] = relativeImport;
+        if (ir.packageName) {
+            classImports[`${ir.packageName}.${ir.className}`] = relativeImport;
+        }
+    }
     let dbConfig;
     for (const dFile of diconFiles) {
         try {
@@ -132,7 +155,10 @@ function runConversion(inputDir, outputDir, jarPath) {
                 console.log(`  ✔ Detected DataSource in ${path.basename(dFile)}: ${ds.dbType} (${ds.url || ds.driverClassName || ""})`);
             }
             // 各 dicon ファイルから configureXxxContainer を生成
-            const diconTsCode = diconGenerator.generate(diconDef);
+            const diconTsCode = diconGenerator.generate(diconDef, {
+                classImports,
+                declareMissingClasses: true
+            });
             const outDiconPath = path.join(diconOutputDir, `${path.basename(dFile)}.ts`);
             fs.writeFileSync(outDiconPath, diconTsCode, "utf-8");
             console.log(`  ✔ Generated: ${path.relative(resolvedOutput, outDiconPath)}`);
@@ -142,7 +168,10 @@ function runConversion(inputDir, outputDir, jarPath) {
         }
     }
     // container.ts の生成
-    const containerCode = generator.generateContainerBootstrap({ dbConfig });
+    const containerCode = generator.generateContainerBootstrap({
+        dbConfig,
+        diconFiles: diconFiles.map(f => path.basename(f))
+    });
     fs.writeFileSync(path.join(srcDir, "container.ts"), containerCode, "utf-8");
     console.log(`  ✔ Generated: src/container.ts`);
     // 4. docs/ 仕様ドキュメントの自動生成 (API & Type Catalog, OpenAPI JSON)

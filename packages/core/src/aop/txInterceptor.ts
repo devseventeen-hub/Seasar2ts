@@ -79,3 +79,8 @@ export class TxInterceptor implements Interceptor {
     }
   }
 }
+
+/**
+ * Seasar2 の org.seasar.extension.tx.RequiredInterceptor に対応するエイリアス
+ */
+export { TxInterceptor as RequiredInterceptor };

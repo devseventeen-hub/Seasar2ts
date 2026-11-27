@@ -21,4 +21,4 @@ Seasar2ts aims to replicate the core features of Seasar2 in TypeScript:
 ## Project Structure
 - `packages/core`: Runtime library.
 - `packages/converter`: Conversion tools.
-- `examples/`: Sample projects for both original Java and converted TypeScript applications.
+- `demo/`: End-to-end demo showcase for both original Java and converted TypeScript applications.

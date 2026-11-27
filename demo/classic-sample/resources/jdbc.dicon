@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE components PUBLIC "-//SEASAR//DTD S2Container//EN"
+  "http://www.seasar.org/dtd/components.dtd">
+<components namespace="jdbc">
+  <!-- Seasar2 DBCP (Database Connection Pool) DataSource Configuration -->
+  <component name="dataSource" class="org.seasar.extension.dbcp.impl.BasicDataSource">
+    <property name="driverClassName">"org.postgresql.Driver"</property>
+    <property name="url">"jdbc:postgresql://localhost:5432/sampledb"</property>
+    <property name="user">"sample_user"</property>
+    <property name="password">"sample_password"</property>
+    <property name="maxActive">10</property>
+    <property name="minIdle">2</property>
+    <property name="maxWait">5000</property>
+  </component>
+</components>
+

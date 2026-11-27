@@ -20,4 +20,8 @@ export declare class TxInterceptor implements Interceptor {
     constructor(db: Database | DbConnectionPool);
     invoke(invocation: MethodInvocation): Promise<any>;
 }
+/**
+ * Seasar2 の org.seasar.extension.tx.RequiredInterceptor に対応するエイリアス
+ */
+export { TxInterceptor as RequiredInterceptor };
 //# sourceMappingURL=txInterceptor.d.ts.map

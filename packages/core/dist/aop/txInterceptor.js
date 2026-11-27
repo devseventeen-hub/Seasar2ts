@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.TxInterceptor = void 0;
+exports.RequiredInterceptor = exports.TxInterceptor = void 0;
 exports.getCurrentTxConnection = getCurrentTxConnection;
 exports.createTransactionalDatabase = createTransactionalDatabase;
 const async_hooks_1 = require("async_hooks");
@@ -87,4 +87,5 @@ class TxInterceptor {
     }
 }
 exports.TxInterceptor = TxInterceptor;
+exports.RequiredInterceptor = TxInterceptor;
 //# sourceMappingURL=txInterceptor.js.map

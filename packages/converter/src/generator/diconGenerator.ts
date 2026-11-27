@@ -181,7 +181,7 @@ export class DiconTsGenerator {
       bindingCode += `\n    .onActivation((context, instance: any) => {\n`;
       bindingCode += `      const advisors: PointcutAdvisor[] = [\n`;
       for (const asp of comp.aspectDefs) {
-        const pt = asp.pointcut ? `/${asp.pointcut}/` : `/.*+/`;
+        const pt = asp.pointcut ? `/${asp.pointcut}/` : `/.*/`;
         bindingCode += `        {\n`;
         bindingCode += `          pointcut: { methodPattern: ${pt} },\n`;
         bindingCode += `          interceptor: context.container.get("${asp.interceptorName}")\n`;

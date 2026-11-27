@@ -30,6 +30,7 @@ export declare class SeasarTsGenerator {
      */
     generateContainerBootstrap(options?: {
         dbConfig?: DiconDataSourceConfig;
+        diconFiles?: string[];
     }): string;
 }
 //# sourceMappingURL=tsGenerator.d.ts.map

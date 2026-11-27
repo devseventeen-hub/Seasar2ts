@@ -1,0 +1,123 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Application API Specification",
+    "version": "1.0.0",
+    "description": "Generated automatically by Seasar2ts Converter"
+  },
+  "paths": {
+    "/user": {
+      "get": {
+        "summary": "ユーザー一覧画面を表示する\n@return index.jsp",
+        "operationId": "UserAction_index",
+        "tags": [
+          "UserAction"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response (ActionResult)"
+          }
+        }
+      }
+    },
+    "/user/show": {
+      "get": {
+        "summary": "ユーザー詳細情報を取得する\n@param id 検索対象ユーザーID\n@return User オブジェクト",
+        "operationId": "UserAction_show",
+        "tags": [
+          "UserAction"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response (ActionResult)"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ]
+      }
+    },
+    "/user/submit": {
+      "post": {
+        "summary": "ユーザーを新規登録する\n@param form 登録フォーム\n@return 完了後リダイレクト先URL",
+        "operationId": "UserAction_submit",
+        "tags": [
+          "UserAction"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response (ActionResult)"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "form": {
+                    "type": "object",
+                    "description": ""
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "User": {
+        "type": "object",
+        "description": "ユーザーエンティティ",
+        "properties": {
+          "id": {
+            "type": "number",
+            "description": "ユーザーID"
+          },
+          "name": {
+            "type": "string",
+            "description": "氏名"
+          },
+          "email": {
+            "type": "string",
+            "description": "メールアドレス"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "登録日時"
+          }
+        }
+      },
+      "UserForm": {
+        "type": "object",
+        "description": "ユーザー登録・更新フォーム (ActionForm)",
+        "properties": {
+          "id": {
+            "type": "number",
+            "description": "ユーザーID (更新時のみ)"
+          },
+          "name": {
+            "type": "string",
+            "description": "氏名"
+          },
+          "email": {
+            "type": "string",
+            "description": "メールアドレス"
+          }
+        }
+      }
+    }
+  }
+}

@@ -47,4 +47,11 @@ Object.defineProperty(exports, "named", { enumerable: true, get: function () { r
 Object.defineProperty(exports, "tagged", { enumerable: true, get: function () { return inversify_1.tagged; } });
 var inversify_2 = require("inversify");
 Object.defineProperty(exports, "Container", { enumerable: true, get: function () { return inversify_2.Container; } });
+// Seasar2 / dicon compatible globals for missing classes at runtime
+const txInterceptor_1 = require("./aop/txInterceptor");
+if (typeof globalThis !== "undefined") {
+    globalThis.RequiredInterceptor = globalThis.RequiredInterceptor || txInterceptor_1.TxInterceptor;
+    globalThis.BasicDataSource = globalThis.BasicDataSource || class BasicDataSource {
+    };
+}
 //# sourceMappingURL=index.js.map

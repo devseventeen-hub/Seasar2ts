@@ -74,6 +74,9 @@ describe("Converter CLI & Output Hierarchy (Phase 5)", () => {
     expect(fs.existsSync(path.join(outputDir, "src", "dicon", "app.dicon.ts"))).toBe(true);
     expect(fs.existsSync(path.join(outputDir, "src", "container.ts"))).toBe(true);
 
+    const containerCode = fs.readFileSync(path.join(outputDir, "src", "container.ts"), "utf-8");
+    expect(containerCode).toContain("configureAppContainer(rootContainer)");
+
     // 検証: docs/ 階層
     const catalogPath = path.join(outputDir, "docs", "api-catalog.md");
     const specPath = path.join(outputDir, "docs", "api-spec.json");

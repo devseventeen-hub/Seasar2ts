@@ -1,3 +1,4 @@
+import * as path from "path";
 import { SeasarClassIR, SeasarFieldIR, SeasarMethodIR } from "../ir/seasarIR";
 import { DiconDataSourceConfig } from "@seasar2ts/core";
 
@@ -266,8 +267,9 @@ export class SeasarTsGenerator {
    * アプリケーション全体のコンテナ初期化スクリプト (container.ts) を生成する
    * S2HierarchicalContainer (階層コンテナ) および プラガブル DB Driver をサポート
    */
-  generateContainerBootstrap(options?: { dbConfig?: DiconDataSourceConfig }): string {
+  generateContainerBootstrap(options?: { dbConfig?: DiconDataSourceConfig; diconFiles?: string[] }): string {
     const dbConfig = options?.dbConfig;
+    const diconFiles = options?.diconFiles || [];
     let driverImport = "MockDatabase";
     let dbInitCode = "  const db = dbInstance || new MockDatabase();";
 
@@ -294,6 +296,27 @@ export class SeasarTsGenerator {
   });`;
     }
 
+    // dicon の検出とインポート・適用コード生成
+    let diconImport = "";
+    let diconConfigCode = "";
+
+    const hasAppDicon = diconFiles.some(f => path.basename(f).startsWith("app.dicon"));
+    if (hasAppDicon) {
+      diconImport = `\nimport { configureAppContainer } from "./dicon/app.dicon";`;
+      diconConfigCode = `\n  // 3. dicon コンテナ構成の適用 (AOP, インクルード, コンポーネント登録)\n  configureAppContainer(rootContainer);\n`;
+    } else if (diconFiles.length > 0) {
+      const imports: string[] = [];
+      const calls: string[] = [];
+      for (const f of diconFiles) {
+        const baseName = path.basename(f).replace(/\.dicon(\.ts)?$/, "");
+        const funcName = `configure${baseName.charAt(0).toUpperCase() + baseName.slice(1)}Container`;
+        imports.push(`import { ${funcName} } from "./dicon/${baseName}.dicon";`);
+        calls.push(`  ${funcName}(rootContainer);`);
+      }
+      diconImport = `\n` + imports.join("\n");
+      diconConfigCode = `\n  // 3. dicon コンテナ構成の適用\n` + calls.join("\n") + `\n`;
+    }
+
     return `import "reflect-metadata";
 import * as path from "path";
 import {
@@ -306,7 +329,7 @@ import {
   LogInterceptor,
   ${driverImport},
   Database
-} from "@seasar2ts/core";
+} from "@seasar2ts/core";${diconImport}
 
 export function initContainer(dbInstance?: Database): S2HierarchicalContainer {
   // 1. Root コンテナの生成 (共通リソース・DAO層)
@@ -320,13 +343,13 @@ ${dbInitCode}
   const logInterceptor = new LogInterceptor();
   rootContainer.bind("TxInterceptor").toConstantValue(txInterceptor);
   rootContainer.bind("LogInterceptor").toConstantValue(logInterceptor);
-
+${diconConfigCode}
   const baseDir = __dirname;
 
   // Root コンテナに DAO を自動登録
   rootContainer.autoBind({ baseDir: path.join(baseDir, "dao") });
 
-  // 3. Web 用子コンテナの生成 (Action / Logic 層)
+  // 4. Web 用子コンテナの生成 (Action / Logic 層)
   const webContainer = rootContainer.createChild("web");
   webContainer.autoBind({ baseDir: path.join(baseDir, "logic") });
   webContainer.autoBind({ baseDir: path.join(baseDir, "action") });
