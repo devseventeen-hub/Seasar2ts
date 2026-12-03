@@ -1,5 +1,5 @@
 import { SeasarClassIR, SeasarMethodIR, SeasarFieldIR } from "../ir/seasarIR";
-import { mapJavaTypeToTs, isBuiltinType } from "./tsGenerator";
+import { mapJavaTypeToTs, isBuiltinType, isStandardJavaType, resolveImports, collectReferencedTypes, GeneratorContext } from "./tsGenerator";
 
 function formatTsDoc(doc?: string, indent: string = ""): string[] {
   if (!doc) return [];
@@ -19,7 +19,7 @@ export class ActionTsGenerator {
   /**
    * Action クラスの TypeScript ソースコードを生成する
    */
-  generateActionCode(ir: SeasarClassIR): string {
+  generateActionCode(ir: SeasarClassIR, context?: GeneratorContext): string {
     const lines: string[] = [];
 
     // Core & Inversify imports
@@ -27,52 +27,17 @@ export class ActionTsGenerator {
     lines.push(`import { ActionResult, view, redirect, json } from "@seasar2ts/core";`);
 
     // 参照している型・インジェクション対象を収集
-    const referencedServices = new Set<string>();
-    const referencedForms = new Set<string>();
-    const referencedEntities = new Set<string>();
+    const referencedTypes = collectReferencedTypes(ir, {
+      includeFields: true,
+      includeParameters: true
+    });
 
-    for (const f of ir.fields) {
-      const ft = mapJavaTypeToTs(f.type).replace(/\[\]$/, "");
-      if (!isBuiltinType(ft)) {
-        if (ft.endsWith("Service") || ft.endsWith("Logic")) {
-          referencedServices.add(ft);
-        } else if (ft.endsWith("Form") || ft.endsWith("Dto")) {
-          referencedForms.add(ft);
-        } else if (ft.endsWith("Dao")) {
-          referencedServices.add(ft);
-        } else {
-          referencedEntities.add(ft);
-        }
-      }
+    const { importLines, todoComments } = resolveImports(ir, referencedTypes, context);
+    for (const comment of todoComments) {
+      lines.push(comment);
     }
-
-    for (const m of ir.methods) {
-      for (const p of m.parameters) {
-        const pt = mapJavaTypeToTs(p.type).replace(/\[\]$/, "");
-        if (!isBuiltinType(pt)) {
-          if (pt.endsWith("Form") || pt.endsWith("Dto")) {
-            referencedForms.add(pt);
-          } else {
-            referencedEntities.add(pt);
-          }
-        }
-      }
-    }
-
-    for (const s of referencedServices) {
-      if (s.endsWith("Dao")) {
-        lines.push(`import { ${s} } from "../dao/${s}";`);
-      } else {
-        lines.push(`import { ${s} } from "../logic/${s}";`);
-      }
-    }
-
-    for (const f of referencedForms) {
-      lines.push(`import { ${f} } from "./${f}";`);
-    }
-
-    for (const e of referencedEntities) {
-      lines.push(`import { ${e} } from "../entity/${e}";`);
+    for (const imp of importLines) {
+      lines.push(imp);
     }
 
     lines.push(``);
@@ -96,7 +61,8 @@ export class ActionTsGenerator {
       lines.push(`  constructor(`);
       const ctorParams = bindingFields.map(f => {
         const tsType = mapJavaTypeToTs(f.type);
-        return `    @inject("${f.type}") private ${f.name}: ${tsType}`;
+        const token = f.type.includes(".") ? f.type.split(".").pop()!.trim() : f.type;
+        return `    @inject("${token}") private ${f.name}: ${tsType}`;
       });
       lines.push(ctorParams.join(",\n"));
       lines.push(`  ) {}`);
@@ -112,7 +78,11 @@ export class ActionTsGenerator {
       if (field.docComment) {
         lines.push(...formatTsDoc(field.docComment, "  "));
       }
-      lines.push(`  ${field.visibility} ${field.name} = new ${tsType}();`);
+      if (isBuiltinType(tsType) || isStandardJavaType(field.type) || tsType === "any") {
+        lines.push(`  ${field.visibility} ${field.name}!: ${tsType};`);
+      } else {
+        lines.push(`  ${field.visibility} ${field.name} = new ${tsType}();`);
+      }
     }
     if (formFields.length > 0) {
       lines.push(``);
@@ -154,8 +124,21 @@ export class ActionTsGenerator {
   /**
    * ActionForm / DTO クラスの TypeScript ソースコードを生成する
    */
-  generateFormCode(ir: SeasarClassIR): string {
+  generateFormCode(ir: SeasarClassIR, context?: GeneratorContext): string {
     const lines: string[] = [];
+
+    const referencedTypes = collectReferencedTypes(ir, { includeFields: true });
+
+    const { importLines, todoComments } = resolveImports(ir, referencedTypes, context);
+    for (const comment of todoComments) {
+      lines.push(comment);
+    }
+    for (const imp of importLines) {
+      lines.push(imp);
+    }
+    if (importLines.length > 0 || todoComments.length > 0) {
+      lines.push(``);
+    }
 
     if (ir.docComment) {
       lines.push(...formatTsDoc(ir.docComment));

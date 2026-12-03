@@ -34,6 +34,7 @@ export interface SeasarClassIR {
   fields: SeasarFieldIR[];
   methods: SeasarMethodIR[];
   docComment?: string; // クラスレベル JavaDoc
+  imports?: string[]; // Extracted Java import statements (FQN or package.*)
   sourceFilePath?: string;
 }
 

@@ -54,6 +54,19 @@ The converter will produce a structured project in the `output_dir`:
 - `docs/api-catalog.md`: Standard API & Type Catalog document (Markdown) detailing all Action endpoints, typed parameters, models, and JavaDoc descriptions for human inspection and AI UI regeneration.
 - `docs/api-spec.json`: OpenAPI 3.0 / JSON Schema specification file for API tooling, Swagger, and frontend SDK generation.
 
+### 4. Error Handling & Fallback Stubs
+By default, the converter uses a **Continue-on-Error** strategy:
+- When a Java file encounters a parsing or generation error, the process does not abort.
+- A fallback TypeScript stub (`<ClassName>.ts`) is generated with `[CONVERSION FAILED]`, detailing the failure reason and embedding the original Java source code in a block comment for manual porting.
+- Other dependent components can still compile against the stub class.
+- A comprehensive summary report is printed at the end of the conversion process.
+- To abort immediately upon the first error (e.g. in strict CI pipelines), pass `--fail-fast`.
+
+### 5. Java Import Resolution & Standard Library Handling
+- **Two-Pass Symbol Resolution**: The converter parses all Java files first to build a project-wide symbol table, resolving relative TypeScript imports (`./` or `../<layer>/`) accurately from Java `import` statements and package declarations rather than relying solely on class name suffixes.
+- **Standard Java & Framework Type Mapping**: Common Java standard library and servlet/Seasar2 types (e.g., `List`, `Map`, `Optional`, `BigDecimal`, `LocalDateTime`, `HttpServletRequest`, `HttpSession`) are mapped to idiomatic TypeScript equivalents (`T[]`, `Record<string, V>`, `T | null`, `number`, `Date`, `any`) and excluded from broken local file imports.
+- **External Third-Party Libraries**: Unresolved external Java imports (e.g., Apache Commons or third-party utilities) are emitted as explicit `// TODO: [Seasar2ts] External Java import ...` comments to assist manual porting.
+
 ## Example Scenario
 
 To convert a simple "User Management" module:

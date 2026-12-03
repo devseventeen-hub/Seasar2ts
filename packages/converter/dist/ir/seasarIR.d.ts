@@ -34,6 +34,7 @@ export interface SeasarClassIR {
     fields: SeasarFieldIR[];
     methods: SeasarMethodIR[];
     docComment?: string;
+    imports?: string[];
     sourceFilePath?: string;
 }
 export interface SeasarProjectIR {

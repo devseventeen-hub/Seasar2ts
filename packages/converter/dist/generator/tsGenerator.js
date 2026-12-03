@@ -36,53 +36,128 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.SeasarTsGenerator = void 0;
 exports.mapJavaTypeToTs = mapJavaTypeToTs;
 exports.isBuiltinType = isBuiltinType;
+exports.extractCustomTypeNames = extractCustomTypeNames;
+exports.isStandardJavaType = isStandardJavaType;
+exports.isStandardJavaPackage = isStandardJavaPackage;
+exports.collectReferencedTypes = collectReferencedTypes;
+exports.resolveImports = resolveImports;
 const path = __importStar(require("path"));
 /**
- * Java の型名を TypeScript の型名に変換する
+ * Maps Java types to TypeScript types, handling collections, generics, primitives,
+ * standard Java library types, and servlet/framework types pragmatically.
  */
 function mapJavaTypeToTs(javaType) {
     const trimmed = javaType.trim();
-    // 配列・List
-    const listMatch = trimmed.match(/^(?:List|Collection|Set)<(.+)>$/);
+    // Strip generic wildcards like '? extends Foo' -> 'Foo', '?' -> 'any'
+    if (trimmed === "?")
+        return "any";
+    if (trimmed.startsWith("? extends ")) {
+        return mapJavaTypeToTs(trimmed.substring(10));
+    }
+    if (trimmed.startsWith("? super ")) {
+        return "any";
+    }
+    // Map / HashMap / etc.: Map<K, V> -> Record<string, V_TS>
+    const mapMatch = trimmed.match(/^(?:Map|HashMap|LinkedHashMap|TreeMap|ConcurrentHashMap)<(.+?),\s*(.+?)>$/);
+    if (mapMatch) {
+        const valType = mapJavaTypeToTs(mapMatch[2]);
+        return `Record<string, ${valType}>`;
+    }
+    if (/^(?:Map|HashMap|LinkedHashMap|TreeMap|ConcurrentHashMap)$/.test(trimmed)) {
+        return "Record<string, any>";
+    }
+    // Arrays / Lists / Collections / Sets
+    const listMatch = trimmed.match(/^(?:List|ArrayList|LinkedList|Collection|Set|HashSet|TreeSet|LinkedHashSet)<(.+)>$/);
     if (listMatch) {
         return `${mapJavaTypeToTs(listMatch[1])}[]`;
     }
     if (trimmed.endsWith("[]")) {
         return `${mapJavaTypeToTs(trimmed.slice(0, -2))}[]`;
     }
-    // プリミティブ & 基本型
+    // Optional<T> -> T | null
+    const optMatch = trimmed.match(/^(?:Optional|OptionalDouble|OptionalInt|OptionalLong)<(.+)>$/);
+    if (optMatch) {
+        return `${mapJavaTypeToTs(optMatch[1])} | null`;
+    }
+    // Primitives & Numeric Types
     switch (trimmed) {
         case "int":
         case "Integer":
         case "long":
         case "Long":
         case "short":
+        case "Short":
+        case "byte":
+        case "Byte":
         case "double":
         case "Double":
         case "float":
         case "Float":
         case "BigDecimal":
+        case "BigInteger":
+        case "Number":
             return "number";
         case "String":
         case "char":
         case "Character":
+        case "CharSequence":
+        case "StringBuilder":
+        case "StringBuffer":
             return "string";
         case "boolean":
         case "Boolean":
             return "boolean";
         case "Date":
         case "Timestamp":
+        case "Time":
+        case "Calendar":
+        case "LocalDate":
+        case "LocalDateTime":
+        case "LocalTime":
+        case "ZonedDateTime":
+        case "java.util.Date":
+        case "java.sql.Date":
+        case "java.sql.Timestamp":
             return "Date";
         case "void":
         case "Void":
             return "void";
         case "Object":
             return "any";
+        case "Exception":
+        case "Throwable":
+        case "Error":
+            return "Error";
+        case "byte[]":
+        case "Byte[]":
+            return "Uint8Array";
+        // Servlet / Web Context types (SA-Struts & Servlet API)
+        case "HttpServletRequest":
+        case "HttpServletResponse":
+        case "HttpSession":
+        case "ServletContext":
+        case "ServletConfig":
+        case "ActionMessages":
+        case "ActionErrors":
+        case "ActionMapping":
+        case "ActionForward":
+        case "S2Container":
+        case "SingletonS2Container":
+        case "ComponentDef":
+            return "any";
         default:
+            // Strip Java package prefix if any (e.g. com.example.entity.User -> User)
+            if (trimmed.includes(".") && !trimmed.includes("<")) {
+                return trimmed.split(".").pop();
+            }
             return trimmed;
     }
 }
 function isBuiltinType(typeName) {
+    const trimmed = typeName.trim();
+    if (trimmed.endsWith("[]") || trimmed.startsWith("Record<") || trimmed.startsWith("Map<") || trimmed.includes(" | null")) {
+        return true;
+    }
     return [
         "number",
         "string",
@@ -93,8 +168,254 @@ function isBuiltinType(typeName) {
         "unknown",
         "never",
         "undefined",
-        "null"
-    ].includes(typeName);
+        "null",
+        "Uint8Array",
+        "Buffer",
+        "Error"
+    ].includes(trimmed);
+}
+/**
+ * Recursively extracts custom (non-builtin, non-standard-Java) type identifiers
+ * from a Java type expression such as `Map<String, User>`, `Optional<List<Order>>`,
+ * or `User[]`.
+ */
+function extractCustomTypeNames(javaType) {
+    const results = new Set();
+    function visit(raw) {
+        let trimmed = raw.trim();
+        if (!trimmed || trimmed === "?")
+            return;
+        if (trimmed.startsWith("? extends ")) {
+            visit(trimmed.substring(10));
+            return;
+        }
+        if (trimmed.startsWith("? super ")) {
+            return;
+        }
+        while (trimmed.endsWith("[]")) {
+            trimmed = trimmed.slice(0, -2).trim();
+        }
+        const genericIdx = trimmed.indexOf("<");
+        if (genericIdx !== -1 && trimmed.endsWith(">")) {
+            const outer = trimmed.slice(0, genericIdx).trim();
+            const inner = trimmed.slice(genericIdx + 1, -1);
+            // Check outer wrapper if it is not a standard Java container
+            visit(outer);
+            // Split top-level comma-separated generic type arguments
+            let depth = 0;
+            let start = 0;
+            for (let i = 0; i < inner.length; i++) {
+                const ch = inner[i];
+                if (ch === "<")
+                    depth++;
+                else if (ch === ">")
+                    depth--;
+                else if (ch === "," && depth === 0) {
+                    visit(inner.slice(start, i));
+                    start = i + 1;
+                }
+            }
+            visit(inner.slice(start));
+            return;
+        }
+        const simpleName = trimmed.includes(".") ? trimmed.split(".").pop().trim() : trimmed;
+        const mapped = mapJavaTypeToTs(simpleName);
+        if (mapped &&
+            !isBuiltinType(mapped) &&
+            !isStandardJavaType(simpleName) &&
+            /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(mapped)) {
+            results.add(mapped);
+        }
+    }
+    visit(javaType);
+    return Array.from(results);
+}
+function isStandardJavaType(typeName) {
+    const stdTypes = new Set([
+        "HttpServletRequest",
+        "HttpServletResponse",
+        "HttpSession",
+        "ServletContext",
+        "ServletConfig",
+        "ActionMessages",
+        "ActionErrors",
+        "ActionMapping",
+        "ActionForward",
+        "S2Container",
+        "SingletonS2Container",
+        "ComponentDef",
+        "Container",
+        "Map",
+        "HashMap",
+        "LinkedHashMap",
+        "TreeMap",
+        "ConcurrentHashMap",
+        "List",
+        "ArrayList",
+        "LinkedList",
+        "Set",
+        "HashSet",
+        "TreeSet",
+        "LinkedHashSet",
+        "Collection",
+        "Iterator",
+        "Enumeration",
+        "Date",
+        "Timestamp",
+        "Time",
+        "Calendar",
+        "LocalDate",
+        "LocalDateTime",
+        "LocalTime",
+        "ZonedDateTime",
+        "BigDecimal",
+        "BigInteger",
+        "Number",
+        "File",
+        "InputStream",
+        "OutputStream",
+        "Reader",
+        "Writer",
+        "Exception",
+        "Throwable",
+        "Error",
+        "Object",
+        "String",
+        "Integer",
+        "Long",
+        "Boolean",
+        "Double",
+        "Float",
+        "Short",
+        "Byte",
+        "Character"
+    ]);
+    return stdTypes.has(typeName);
+}
+function isStandardJavaPackage(fqn) {
+    return (fqn.startsWith("java.") ||
+        fqn.startsWith("javax.") ||
+        fqn.startsWith("jakarta.") ||
+        fqn.startsWith("org.seasar.") ||
+        fqn.startsWith("org.apache.struts."));
+}
+/**
+ * Collects unique custom TypeScript type names referenced by a class IR.
+ */
+function collectReferencedTypes(ir, options = {}) {
+    const referenced = new Set();
+    if (options.includeFields) {
+        for (const f of ir.fields) {
+            for (const t of extractCustomTypeNames(f.type)) {
+                referenced.add(t);
+            }
+        }
+    }
+    if (options.includeReturnTypes || options.includeParameters) {
+        for (const m of ir.methods) {
+            if (options.includeReturnTypes) {
+                for (const t of extractCustomTypeNames(m.returnType)) {
+                    referenced.add(t);
+                }
+            }
+            if (options.includeParameters) {
+                for (const p of m.parameters) {
+                    for (const t of extractCustomTypeNames(p.type)) {
+                        referenced.add(t);
+                    }
+                }
+            }
+        }
+    }
+    return referenced;
+}
+/**
+ * Computes a relative TypeScript import path between two component layers.
+ */
+function buildLayerImportPath(fromLayer, targetLayer, targetClassName) {
+    const toDir = (layer) => {
+        if (layer === "entity")
+            return "entity";
+        if (layer === "dao")
+            return "dao";
+        if (layer === "action" || layer === "form" || layer === "dto")
+            return "action";
+        return "logic";
+    };
+    const currentDir = toDir(fromLayer);
+    const targetDir = toDir(targetLayer);
+    return currentDir === targetDir ? `./${targetClassName}` : `../${targetDir}/${targetClassName}`;
+}
+/**
+ * Resolves TypeScript imports for a class, distinguishing between project-internal classes,
+ * standard Java runtime packages, and external third-party libraries.
+ */
+function resolveImports(ir, referencedTypes, context) {
+    const importLines = [];
+    const todoComments = [];
+    const resolvedClasses = new Set();
+    // 1. Process explicit Java import declarations
+    if (ir.imports && ir.imports.length > 0) {
+        for (const rawImport of ir.imports) {
+            if (rawImport.endsWith(".*")) {
+                const pkgPrefix = rawImport.slice(0, -2);
+                const isInternalPkg = context?.knownClasses
+                    ? Array.from(context.knownClasses.values()).some(c => c.packageName === pkgPrefix)
+                    : false;
+                if (!isStandardJavaPackage(rawImport) && !isInternalPkg) {
+                    todoComments.push(`// TODO: [Seasar2ts] External Java wildcard import '${rawImport}' could not be resolved automatically.`);
+                }
+                continue;
+            }
+            const simpleName = rawImport.split(".").pop();
+            if (isStandardJavaPackage(rawImport) || isStandardJavaType(simpleName)) {
+                // Standard Java library or framework package -> do not import locally
+                continue;
+            }
+            const targetClass = context?.knownClasses?.get(rawImport) || context?.knownClasses?.get(simpleName);
+            if (targetClass) {
+                if (targetClass.className !== ir.className && !resolvedClasses.has(targetClass.className)) {
+                    const relPath = buildLayerImportPath(ir.layer, targetClass.layer, targetClass.className);
+                    importLines.push(`import { ${targetClass.className} } from "${relPath}";`);
+                    resolvedClasses.add(targetClass.className);
+                }
+            }
+            else {
+                // External third-party package
+                todoComments.push(`// TODO: [Seasar2ts] External Java import '${rawImport}' could not be resolved. Please install an equivalent npm package or implement manually.`);
+            }
+        }
+    }
+    // 2. Resolve referenced types from fields, methods, parameters
+    for (const rawType of referencedTypes) {
+        const cleanType = rawType.replace(/(\[\])+$/, "").trim();
+        if (!cleanType || isBuiltinType(cleanType) || isStandardJavaType(cleanType) || cleanType === ir.className) {
+            continue;
+        }
+        if (resolvedClasses.has(cleanType)) {
+            continue;
+        }
+        const targetClass = context?.knownClasses?.get(cleanType);
+        if (targetClass) {
+            const relPath = buildLayerImportPath(ir.layer, targetClass.layer, targetClass.className);
+            importLines.push(`import { ${targetClass.className} } from "${relPath}";`);
+            resolvedClasses.add(targetClass.className);
+        }
+        else {
+            // Fallback heuristics when running standalone without project context
+            let guessedLayer = "entity";
+            if (cleanType.endsWith("Dao"))
+                guessedLayer = "dao";
+            else if (cleanType.endsWith("Service") || cleanType.endsWith("Logic"))
+                guessedLayer = "logic";
+            else if (cleanType.endsWith("Form") || cleanType.endsWith("Dto"))
+                guessedLayer = "form";
+            const relPath = buildLayerImportPath(ir.layer, guessedLayer, cleanType);
+            importLines.push(`import { ${cleanType} } from "${relPath}";`);
+            resolvedClasses.add(cleanType);
+        }
+    }
+    return { importLines, todoComments };
 }
 /**
  * SeasarClassIR から TypeScript コードを生成するジェネレータ
@@ -105,27 +426,38 @@ class SeasarTsGenerator {
     /**
      * クラスIRの種類に応じて適切な TS コードを生成する
      */
-    generateClassCode(ir) {
+    generateClassCode(ir, context) {
         switch (ir.layer) {
             case "entity":
-                return this.generateEntityCode(ir);
+                return this.generateEntityCode(ir, context);
             case "dao":
-                return this.generateDaoCode(ir);
+                return this.generateDaoCode(ir, context);
             case "action":
-                return this.actionGenerator.generateActionCode(ir);
+                return this.actionGenerator.generateActionCode(ir, context);
             case "form":
             case "dto":
-                return this.actionGenerator.generateFormCode(ir);
+                return this.actionGenerator.generateFormCode(ir, context);
             case "logic":
             default:
-                return this.generateServiceCode(ir);
+                return this.generateServiceCode(ir, context);
         }
     }
     /**
      * Entity / POJO Bean の TypeScript コード生成
      */
-    generateEntityCode(ir) {
+    generateEntityCode(ir, context) {
         const lines = [];
+        const referencedTypes = collectReferencedTypes(ir, { includeFields: true });
+        const { importLines, todoComments } = resolveImports(ir, referencedTypes, context);
+        for (const comment of todoComments) {
+            lines.push(comment);
+        }
+        for (const imp of importLines) {
+            lines.push(imp);
+        }
+        if (importLines.length > 0 || todoComments.length > 0) {
+            lines.push(``);
+        }
         lines.push(`// Generated by Seasar2ts from ${ir.className}.java`);
         lines.push(`export class ${ir.className} {`);
         for (const field of ir.fields) {
@@ -139,24 +471,18 @@ class SeasarTsGenerator {
      * S2Dao (Interface / Class) の TypeScript 具象クラスコード生成
      * SQL-first と 自動クエリ生成 (AutoSqlGenerator) のハイブリッドコードを出力
      */
-    generateDaoCode(ir) {
+    generateDaoCode(ir, context) {
         const lines = [];
+        // 参照しているカスタム型（Entity等）を収集してインポート
+        const referencedTypes = collectReferencedTypes(ir, { includeReturnTypes: true, includeParameters: true });
+        const { importLines, todoComments } = resolveImports(ir, referencedTypes, context);
         lines.push(`import { injectable, inject } from "inversify";`);
         lines.push(`import { Database, executeAutoOrFileQuery } from "@seasar2ts/core";`);
-        // 参照しているカスタム型（Entity等）を収集してインポート
-        const referencedTypes = new Set();
-        for (const m of ir.methods) {
-            const ret = mapJavaTypeToTs(m.returnType).replace(/\[\]$/, "");
-            if (!isBuiltinType(ret))
-                referencedTypes.add(ret);
-            for (const p of m.parameters) {
-                const pt = mapJavaTypeToTs(p.type).replace(/\[\]$/, "");
-                if (!isBuiltinType(pt))
-                    referencedTypes.add(pt);
-            }
+        for (const comment of todoComments) {
+            lines.push(comment);
         }
-        for (const t of referencedTypes) {
-            lines.push(`import { ${t} } from "../entity/${t}";`);
+        for (const imp of importLines) {
+            lines.push(imp);
         }
         lines.push(``);
         lines.push(`// Generated by Seasar2ts for S2Dao: ${ir.className}`);
@@ -168,15 +494,14 @@ class SeasarTsGenerator {
         lines.push(``);
         for (const method of ir.methods) {
             const tsReturnType = mapJavaTypeToTs(method.returnType);
-            const isList = tsReturnType.endsWith("[]");
-            const baseType = isList ? tsReturnType.slice(0, -2) : tsReturnType;
+            const baseType = tsReturnType.replace(/ \| null$/, "").replace(/(\[\])+$/, "").trim();
             const paramsDecl = method.parameters
                 .map(p => `${p.name}: ${mapJavaTypeToTs(p.type)}`)
                 .join(", ");
             const sqlPath = method.sqlFile
                 ? `"${method.sqlFile}"`
                 : `"${ir.className.toLowerCase().replace(/dao$/, "")}/${method.name}.sql"`;
-            const entityArg = baseType !== "any" && baseType !== "string" && baseType !== "number" && baseType !== "void"
+            const entityArg = !isBuiltinType(baseType) && /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(baseType)
                 ? baseType
                 : "undefined";
             const paramArgsList = method.parameters.map(p => p.name).join(", ");
@@ -198,36 +523,21 @@ class SeasarTsGenerator {
     /**
      * Action / Logic クラスの TypeScript コード生成 (Constructor Injection 化)
      */
-    generateServiceCode(ir) {
+    generateServiceCode(ir, context) {
         const lines = [];
-        lines.push(`import { injectable, inject } from "inversify";`);
         // 参照している型・インジェクション対象を収集
-        const referencedTypes = new Set();
-        for (const f of ir.fields) {
-            const ft = mapJavaTypeToTs(f.type).replace(/\[\]$/, "");
-            if (!isBuiltinType(ft))
-                referencedTypes.add(ft);
+        const referencedTypes = collectReferencedTypes(ir, {
+            includeFields: true,
+            includeReturnTypes: true,
+            includeParameters: true
+        });
+        const { importLines, todoComments } = resolveImports(ir, referencedTypes, context);
+        lines.push(`import { injectable, inject } from "inversify";`);
+        for (const comment of todoComments) {
+            lines.push(comment);
         }
-        for (const m of ir.methods) {
-            const ret = mapJavaTypeToTs(m.returnType).replace(/\[\]$/, "");
-            if (!isBuiltinType(ret))
-                referencedTypes.add(ret);
-            for (const p of m.parameters) {
-                const pt = mapJavaTypeToTs(p.type).replace(/\[\]$/, "");
-                if (!isBuiltinType(pt))
-                    referencedTypes.add(pt);
-            }
-        }
-        for (const t of referencedTypes) {
-            if (t.endsWith("Dao")) {
-                lines.push(`import { ${t} } from "../dao/${t}";`);
-            }
-            else if (t.endsWith("Service") || t.endsWith("Logic")) {
-                lines.push(`import { ${t} } from "../logic/${t}";`);
-            }
-            else {
-                lines.push(`import { ${t} } from "../entity/${t}";`);
-            }
+        for (const imp of importLines) {
+            lines.push(imp);
         }
         lines.push(``);
         lines.push(`// Generated by Seasar2ts for: ${ir.className}`);
@@ -240,7 +550,8 @@ class SeasarTsGenerator {
             lines.push(`  constructor(`);
             const ctorParams = bindingFields.map(f => {
                 const tsType = mapJavaTypeToTs(f.type);
-                return `    @inject("${f.type}") private ${f.name}: ${tsType}`;
+                const token = f.type.includes(".") ? f.type.split(".").pop().trim() : f.type;
+                return `    @inject("${token}") private ${f.name}: ${tsType}`;
             });
             lines.push(ctorParams.join(",\n"));
             lines.push(`  ) {}`);

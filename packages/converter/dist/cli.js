@@ -34,6 +34,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.generateErrorStub = generateErrorStub;
 exports.runConversion = runConversion;
 const commander_1 = require("commander");
 const fs = __importStar(require("fs"));
@@ -43,6 +44,36 @@ const tsGenerator_1 = require("./generator/tsGenerator");
 const diconGenerator_1 = require("./generator/diconGenerator");
 const docGenerator_1 = require("./generator/docGenerator");
 const core_1 = require("@seasar2ts/core");
+/**
+ * 変換失敗時に他のコンポーネントの import 破壊を防ぎ、
+ * 手動移植を支援するためのスタブ TypeScript コードを生成する
+ */
+function generateErrorStub(className, errorMessage, originalSource) {
+    const escapedSource = originalSource.replace(/\*\//g, "* /");
+    return `/**
+ * [CONVERSION FAILED]
+ * This file could not be automatically converted by Seasar2ts Converter.
+ * 
+ * Failure Reason:
+ * ${errorMessage}
+ * 
+ * Please review the original Java source preserved below and port manually.
+ */
+
+// Placeholder stub class to allow other components to resolve types
+export class ${className} {
+  // TODO: Implement ported logic manually
+}
+
+/*
+==================================================
+=== ORIGINAL JAVA SOURCE PRESERVED FOR PORTING ===
+==================================================
+${escapedSource}
+==================================================
+*/
+`;
+}
 const program = new commander_1.Command();
 program
     .name("seasar2ts")
@@ -53,6 +84,7 @@ program
     .option("-i, --input <dir>", "Input directory containing Java, dicon, and SQL files")
     .option("-o, --output <dir>", "Output directory for generated TypeScript code and documentation")
     .option("--jar <path>", "Path to JavaParser CLI jar")
+    .option("--fail-fast", "Stop conversion immediately upon first error")
     .action((inputArg, outputArg, options) => {
     const input = options.input || inputArg;
     const output = options.output || outputArg;
@@ -60,15 +92,23 @@ program
         console.error("error: required option '-i, --input <dir>' or positional arguments [input] [output] not specified");
         process.exit(1);
     }
-    runConversion(input, output, options.jar);
+    const summary = runConversion(input, output, {
+        jarPath: options.jar,
+        failFast: options.failFast
+    });
+    if (summary.failedJavaFiles > 0) {
+        process.exitCode = 1;
+    }
 });
-function runConversion(inputDir, outputDir, jarPath) {
+function runConversion(inputDir, outputDir, rawOptions) {
+    const options = typeof rawOptions === "string" ? { jarPath: rawOptions } : (rawOptions || {});
     const resolvedInput = path.resolve(inputDir);
     const resolvedOutput = path.resolve(outputDir);
+    const startTime = Date.now();
     console.log(`[Seasar2ts] Starting conversion...`);
     console.log(`  Input:  ${resolvedInput}`);
     console.log(`  Output: ${resolvedOutput}`);
-    const parser = new javaParser_1.SeasarJavaParser({ jarPath });
+    const parser = new javaParser_1.SeasarJavaParser({ jarPath: options.jarPath });
     const generator = new tsGenerator_1.SeasarTsGenerator();
     const diconGenerator = new diconGenerator_1.DiconTsGenerator();
     const docGenerator = new docGenerator_1.DocGenerator();
@@ -106,21 +146,108 @@ function runConversion(inputDir, outputDir, jarPath) {
         fs.mkdirSync(d, { recursive: true });
     }
     const parsedClassIRs = [];
-    // 1. Java ファイルの解析と TS 出力
+    const errors = [];
+    let succeededJavaFiles = 0;
+    let failedJavaFiles = 0;
+    const parseResults = [];
+    // Pass 1: Parse all Java files into IR representations
     for (const jFile of javaFiles) {
-        const ir = parser.parseFile(jFile);
-        parsedClassIRs.push(ir);
-        const tsCode = generator.generateClassCode(ir);
-        let targetDir = logicDir;
-        if (ir.layer === "entity")
-            targetDir = entityDir;
-        else if (ir.layer === "dao")
-            targetDir = daoDir;
-        else if (ir.layer === "action" || ir.layer === "form" || ir.layer === "dto")
-            targetDir = actionDir;
-        const outPath = path.join(targetDir, `${ir.className}.ts`);
-        fs.writeFileSync(outPath, tsCode, "utf-8");
-        console.log(`  ✔ Generated: ${path.relative(resolvedOutput, outPath)} (${ir.layer})`);
+        const rawJavaCode = fs.readFileSync(jFile, "utf-8");
+        const simpleClassName = path.basename(jFile, ".java");
+        try {
+            const ir = parser.parseSource(rawJavaCode, jFile);
+            parsedClassIRs.push(ir);
+            parseResults.push({ jFile, rawJavaCode, simpleClassName, ir });
+        }
+        catch (err) {
+            parseResults.push({ jFile, rawJavaCode, simpleClassName, parseError: err });
+        }
+    }
+    // Build project-wide symbol table for inter-class import resolution
+    const knownClasses = new Map();
+    for (const ir of parsedClassIRs) {
+        const info = {
+            className: ir.className,
+            packageName: ir.packageName,
+            layer: ir.layer
+        };
+        knownClasses.set(ir.className, info);
+        if (ir.packageName) {
+            knownClasses.set(`${ir.packageName}.${ir.className}`, info);
+        }
+    }
+    const generatorContext = { knownClasses };
+    // Pass 2: Generate TypeScript code with full symbol table context
+    for (const item of parseResults) {
+        const { jFile, rawJavaCode, simpleClassName, ir, parseError } = item;
+        const relPath = path.relative(resolvedInput, jFile);
+        if (parseError) {
+            failedJavaFiles++;
+            const errMsg = parseError.message || String(parseError);
+            console.error(`  ✖ Failed: ${relPath}`);
+            console.error(`    Reason: ${errMsg}`);
+            errors.push({
+                filePath: jFile,
+                className: simpleClassName,
+                phase: "parse",
+                message: errMsg
+            });
+            if (options.failFast) {
+                throw new Error(`[Seasar2ts] Fail-fast triggered on ${relPath}: ${errMsg}`);
+            }
+            // Generate error fallback stub preserving the original Java source
+            try {
+                const stubCode = generateErrorStub(simpleClassName, errMsg, rawJavaCode);
+                const stubPath = path.join(logicDir, `${simpleClassName}.ts`);
+                fs.writeFileSync(stubPath, stubCode, "utf-8");
+                console.log(`  ⚠ Fallback stub written to: ${path.relative(resolvedOutput, stubPath)}`);
+            }
+            catch (stubErr) {
+                console.error(`  ✖ Failed to write fallback stub for ${simpleClassName}:`, stubErr?.message || String(stubErr));
+            }
+            continue;
+        }
+        if (!ir)
+            continue;
+        try {
+            const tsCode = generator.generateClassCode(ir, generatorContext);
+            let targetDir = logicDir;
+            if (ir.layer === "entity")
+                targetDir = entityDir;
+            else if (ir.layer === "dao")
+                targetDir = daoDir;
+            else if (ir.layer === "action" || ir.layer === "form" || ir.layer === "dto")
+                targetDir = actionDir;
+            const outPath = path.join(targetDir, `${ir.className}.ts`);
+            fs.writeFileSync(outPath, tsCode, "utf-8");
+            console.log(`  ✔ Generated: ${path.relative(resolvedOutput, outPath)} (${ir.layer})`);
+            succeededJavaFiles++;
+        }
+        catch (err) {
+            failedJavaFiles++;
+            const errMsg = err?.message || String(err);
+            console.error(`  ✖ Failed: ${relPath}`);
+            console.error(`    Reason: ${errMsg}`);
+            errors.push({
+                filePath: jFile,
+                className: simpleClassName,
+                phase: "generate",
+                message: errMsg
+            });
+            if (options.failFast) {
+                throw new Error(`[Seasar2ts] Fail-fast triggered on ${relPath}: ${errMsg}`);
+            }
+            // Generate error fallback stub preserving the original Java source
+            try {
+                const stubCode = generateErrorStub(simpleClassName, errMsg, rawJavaCode);
+                const stubPath = path.join(logicDir, `${simpleClassName}.ts`);
+                fs.writeFileSync(stubPath, stubCode, "utf-8");
+                console.log(`  ⚠ Fallback stub written to: ${path.relative(resolvedOutput, stubPath)}`);
+            }
+            catch (stubErr) {
+                console.error(`  ✖ Failed to write fallback stub for ${simpleClassName}:`, stubErr?.message || String(stubErr));
+            }
+        }
     }
     // 2. SQL ファイルのコピー
     for (const sFile of sqlFiles) {
@@ -183,7 +310,34 @@ function runConversion(inputDir, outputDir, jarPath) {
     const specPath = path.join(docsDir, "api-spec.json");
     fs.writeFileSync(specPath, specJson, "utf-8");
     console.log(`  ✔ Generated: docs/api-spec.json`);
-    console.log(`[Seasar2ts] Conversion completed successfully! 🎉`);
+    const durationMs = Date.now() - startTime;
+    console.log(`\n==================================================`);
+    console.log(`  Seasar2ts Conversion Summary`);
+    console.log(`==================================================`);
+    console.log(`  Java Files:   ${succeededJavaFiles} succeeded, ${failedJavaFiles} failed (${javaFiles.length} total)`);
+    console.log(`  SQL Files:    ${sqlFiles.length} copied`);
+    console.log(`  Dicon Files:  ${diconFiles.length} processed`);
+    console.log(`  Duration:     ${durationMs}ms`);
+    if (errors.length > 0) {
+        console.log(`\n  Failed Files (${errors.length}):`);
+        for (const e of errors) {
+            console.log(`    - ${path.relative(resolvedInput, e.filePath)}: ${e.message}`);
+        }
+        console.log(`\n  ⚠ Some files failed conversion. Fallback stubs with original sources were generated.`);
+    }
+    else {
+        console.log(`\n  🎉 Conversion completed successfully with zero errors!`);
+    }
+    console.log(`==================================================`);
+    return {
+        totalJavaFiles: javaFiles.length,
+        succeededJavaFiles,
+        failedJavaFiles,
+        copiedSqlFiles: sqlFiles.length,
+        processedDiconFiles: diconFiles.length,
+        errors,
+        durationMs
+    };
 }
 if (require.main === module) {
     program.parse(process.argv);

@@ -36,7 +36,6 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.SeasarJavaParser = void 0;
 exports.cleanDocComment = cleanDocComment;
 const fs = __importStar(require("fs"));
-const path = __importStar(require("path"));
 const child_process_1 = require("child_process");
 /**
  * JavaDoc コメント文字列（/** ... *\/）をクリーンなテキストに整形する
@@ -81,7 +80,17 @@ class SeasarJavaParser {
                     encoding: "utf-8",
                     stdio: ["pipe", "pipe", "ignore"]
                 });
-                return JSON.parse(output);
+                const res = JSON.parse(output);
+                if (!res.imports) {
+                    const imports = [];
+                    const importRegex = /import\s+(?:static\s+)?([a-zA-Z0-9_.*]+)\s*;/g;
+                    let importMatch;
+                    while ((importMatch = importRegex.exec(source)) !== null) {
+                        imports.push(importMatch[1].trim());
+                    }
+                    res.imports = imports;
+                }
+                return res;
             }
             catch (e) {
                 // フォールバック
@@ -97,10 +106,20 @@ class SeasarJavaParser {
         // 1. パッケージ名
         const packageMatch = source.match(/package\s+([a-zA-Z0-9_.]+)\s*;/);
         const packageName = packageMatch ? packageMatch[1] : "";
+        // 1b. import 文の抽出 (static import, ワイルドカード含む)
+        const imports = [];
+        const importRegex = /import\s+(?:static\s+)?([a-zA-Z0-9_.*]+)\s*;/g;
+        let importMatch;
+        while ((importMatch = importRegex.exec(source)) !== null) {
+            imports.push(importMatch[1].trim());
+        }
         // 2. クラス名またはインタフェース名
         const classMatch = source.match(/(?:public\s+|abstract\s+|final\s+)*(class|interface)\s+([a-zA-Z0-9_]+)/);
-        const isInterface = classMatch ? classMatch[1] === "interface" : false;
-        const className = classMatch ? classMatch[2] : path.basename(filePath, ".java");
+        if (!classMatch) {
+            throw new Error(`Failed to parse ${filePath}: No valid class or interface declaration found`);
+        }
+        const isInterface = classMatch[1] === "interface";
+        const className = classMatch[2];
         // 3. レイヤー判定 (命名規約 & パッケージ)
         const layer = this.determineLayer(className, packageName);
         // 4. クラスレベル JavaDoc コメントの抽出
@@ -128,6 +147,7 @@ class SeasarJavaParser {
             fields,
             methods,
             docComment,
+            imports,
             sourceFilePath: filePath
         };
     }
@@ -199,16 +219,39 @@ class SeasarJavaParser {
             // アノテーションリスト
             const annotations = (annotationPart.match(/@([a-zA-Z0-9_]+)/g) || []).map(a => a.substring(1));
             const docComment = cleanDocComment(rawDoc);
-            // パラメータ解析
+            // パラメータ解析 (ジェネリクス内のカンマ・空白を考慮)
             const parameters = [];
             if (paramStr.length > 0) {
-                const rawParams = paramStr.split(",");
+                const rawParams = [];
+                let angleDepth = 0;
+                let parenDepth = 0;
+                let start = 0;
+                for (let i = 0; i < paramStr.length; i++) {
+                    const ch = paramStr[i];
+                    if (ch === "<")
+                        angleDepth++;
+                    else if (ch === ">")
+                        angleDepth = Math.max(0, angleDepth - 1);
+                    else if (ch === "(")
+                        parenDepth++;
+                    else if (ch === ")")
+                        parenDepth = Math.max(0, parenDepth - 1);
+                    else if (ch === "," && angleDepth === 0 && parenDepth === 0) {
+                        rawParams.push(paramStr.slice(start, i));
+                        start = i + 1;
+                    }
+                }
+                rawParams.push(paramStr.slice(start));
                 for (const raw of rawParams) {
-                    const parts = raw.trim().split(/\s+/);
-                    if (parts.length >= 2) {
+                    const cleaned = raw
+                        .replace(/@[a-zA-Z0-9_]+(?:\([^)]*\))?\s*/g, "")
+                        .replace(/\bfinal\s+/g, "")
+                        .trim();
+                    const paramMatch = cleaned.match(/^(.+?)\s+([a-zA-Z0-9_$]+)$/);
+                    if (paramMatch) {
                         parameters.push({
-                            type: parts[parts.length - 2],
-                            name: parts[parts.length - 1]
+                            type: paramMatch[1].trim(),
+                            name: paramMatch[2].trim()
                         });
                     }
                 }

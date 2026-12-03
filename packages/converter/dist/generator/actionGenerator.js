@@ -20,58 +20,22 @@ class ActionTsGenerator {
     /**
      * Action クラスの TypeScript ソースコードを生成する
      */
-    generateActionCode(ir) {
+    generateActionCode(ir, context) {
         const lines = [];
         // Core & Inversify imports
         lines.push(`import { injectable, inject } from "inversify";`);
         lines.push(`import { ActionResult, view, redirect, json } from "@seasar2ts/core";`);
         // 参照している型・インジェクション対象を収集
-        const referencedServices = new Set();
-        const referencedForms = new Set();
-        const referencedEntities = new Set();
-        for (const f of ir.fields) {
-            const ft = (0, tsGenerator_1.mapJavaTypeToTs)(f.type).replace(/\[\]$/, "");
-            if (!(0, tsGenerator_1.isBuiltinType)(ft)) {
-                if (ft.endsWith("Service") || ft.endsWith("Logic")) {
-                    referencedServices.add(ft);
-                }
-                else if (ft.endsWith("Form") || ft.endsWith("Dto")) {
-                    referencedForms.add(ft);
-                }
-                else if (ft.endsWith("Dao")) {
-                    referencedServices.add(ft);
-                }
-                else {
-                    referencedEntities.add(ft);
-                }
-            }
+        const referencedTypes = (0, tsGenerator_1.collectReferencedTypes)(ir, {
+            includeFields: true,
+            includeParameters: true
+        });
+        const { importLines, todoComments } = (0, tsGenerator_1.resolveImports)(ir, referencedTypes, context);
+        for (const comment of todoComments) {
+            lines.push(comment);
         }
-        for (const m of ir.methods) {
-            for (const p of m.parameters) {
-                const pt = (0, tsGenerator_1.mapJavaTypeToTs)(p.type).replace(/\[\]$/, "");
-                if (!(0, tsGenerator_1.isBuiltinType)(pt)) {
-                    if (pt.endsWith("Form") || pt.endsWith("Dto")) {
-                        referencedForms.add(pt);
-                    }
-                    else {
-                        referencedEntities.add(pt);
-                    }
-                }
-            }
-        }
-        for (const s of referencedServices) {
-            if (s.endsWith("Dao")) {
-                lines.push(`import { ${s} } from "../dao/${s}";`);
-            }
-            else {
-                lines.push(`import { ${s} } from "../logic/${s}";`);
-            }
-        }
-        for (const f of referencedForms) {
-            lines.push(`import { ${f} } from "./${f}";`);
-        }
-        for (const e of referencedEntities) {
-            lines.push(`import { ${e} } from "../entity/${e}";`);
+        for (const imp of importLines) {
+            lines.push(imp);
         }
         lines.push(``);
         // Class TSDoc
@@ -91,7 +55,8 @@ class ActionTsGenerator {
             lines.push(`  constructor(`);
             const ctorParams = bindingFields.map(f => {
                 const tsType = (0, tsGenerator_1.mapJavaTypeToTs)(f.type);
-                return `    @inject("${f.type}") private ${f.name}: ${tsType}`;
+                const token = f.type.includes(".") ? f.type.split(".").pop().trim() : f.type;
+                return `    @inject("${token}") private ${f.name}: ${tsType}`;
             });
             lines.push(ctorParams.join(",\n"));
             lines.push(`  ) {}`);
@@ -107,7 +72,12 @@ class ActionTsGenerator {
             if (field.docComment) {
                 lines.push(...formatTsDoc(field.docComment, "  "));
             }
-            lines.push(`  ${field.visibility} ${field.name} = new ${tsType}();`);
+            if ((0, tsGenerator_1.isBuiltinType)(tsType) || (0, tsGenerator_1.isStandardJavaType)(field.type) || tsType === "any") {
+                lines.push(`  ${field.visibility} ${field.name}!: ${tsType};`);
+            }
+            else {
+                lines.push(`  ${field.visibility} ${field.name} = new ${tsType}();`);
+            }
         }
         if (formFields.length > 0) {
             lines.push(``);
@@ -144,8 +114,19 @@ class ActionTsGenerator {
     /**
      * ActionForm / DTO クラスの TypeScript ソースコードを生成する
      */
-    generateFormCode(ir) {
+    generateFormCode(ir, context) {
         const lines = [];
+        const referencedTypes = (0, tsGenerator_1.collectReferencedTypes)(ir, { includeFields: true });
+        const { importLines, todoComments } = (0, tsGenerator_1.resolveImports)(ir, referencedTypes, context);
+        for (const comment of todoComments) {
+            lines.push(comment);
+        }
+        for (const imp of importLines) {
+            lines.push(imp);
+        }
+        if (importLines.length > 0 || todoComments.length > 0) {
+            lines.push(``);
+        }
         if (ir.docComment) {
             lines.push(...formatTsDoc(ir.docComment));
         }
