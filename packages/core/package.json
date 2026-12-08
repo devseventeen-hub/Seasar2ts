@@ -13,9 +13,9 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "fast-xml-parser": "^5.12.1",
     "inversify": "^6.0.2",
-    "reflect-metadata": "^0.2.2",
-    "fast-xml-parser": "^5.7.0"
+    "reflect-metadata": "^0.2.2"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
