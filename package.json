@@ -12,7 +12,7 @@
   "scripts": {
     "build": "npm run build --workspace=@seasar2ts/core && npm run build --workspace=@seasar2ts/converter",
     "test": "npm run test --workspaces --if-present",
-    "test:demo": "vitest run demo/test",
+    "test:demo": "npm exec --workspace=@seasar2ts/core -- vitest run --root ../.. demo/test",
     "demo:verify": "bash demo/verify.sh",
     "convert": "node packages/converter/dist/cli.js",
     "lint": "npm run lint --workspaces --if-present"

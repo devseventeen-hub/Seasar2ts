@@ -67,6 +67,9 @@ function mapJavaTypeToTs(javaType) {
         return "Record<string, any>";
     }
     // Arrays / Lists / Collections / Sets
+    if (trimmed === "byte[]" || trimmed === "Byte[]") {
+        return "Uint8Array";
+    }
     const listMatch = trimmed.match(/^(?:List|ArrayList|LinkedList|Collection|Set|HashSet|TreeSet|LinkedHashSet)<(.+)>$/);
     if (listMatch) {
         return `${mapJavaTypeToTs(listMatch[1])}[]`;
@@ -128,9 +131,6 @@ function mapJavaTypeToTs(javaType) {
         case "Throwable":
         case "Error":
             return "Error";
-        case "byte[]":
-        case "Byte[]":
-            return "Uint8Array";
         // Servlet / Web Context types (SA-Struts & Servlet API)
         case "HttpServletRequest":
         case "HttpServletResponse":
@@ -260,6 +260,10 @@ function isStandardJavaType(typeName) {
         "Collection",
         "Iterator",
         "Enumeration",
+        "Optional",
+        "OptionalInt",
+        "OptionalLong",
+        "OptionalDouble",
         "Date",
         "Timestamp",
         "Time",

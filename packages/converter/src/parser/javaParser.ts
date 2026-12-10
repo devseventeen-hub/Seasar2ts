@@ -23,6 +23,110 @@ export function cleanDocComment(raw?: string): string | undefined {
 }
 
 /**
+ * Strips line and block comments from Java source while preserving newlines
+ * and keeping string/character literals intact.
+ */
+function stripJavaComments(source: string): string {
+  let out = "";
+  let i = 0;
+  const len = source.length;
+
+  while (i < len) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    // String or char literal
+    if (ch === "\"" || ch === "'") {
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < len) {
+        const c = source[i];
+        out += c;
+        if (c === "\\" && i + 1 < len) {
+          i++;
+          out += source[i];
+        } else if (c === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    // Line comment
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < len && source[i] !== "\n") {
+        i++;
+      }
+      continue;
+    }
+
+    // Block / JavaDoc comment
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < len && !(source[i] === "*" && source[i + 1] === "/")) {
+        if (source[i] === "\n") {
+          out += "\n";
+        }
+        i++;
+      }
+      i += 2;
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+
+  return out;
+}
+
+/**
+ * Checks that curly braces are balanced (and at least one block exists)
+ * in comment-stripped Java code, ignoring braces inside string/char literals.
+ */
+function hasBalancedBraces(codeWithoutComments: string): boolean {
+  let depth = 0;
+  let sawOpenBrace = false;
+  let i = 0;
+  const len = codeWithoutComments.length;
+
+  while (i < len) {
+    const ch = codeWithoutComments[i];
+    if (ch === "\"" || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < len) {
+        if (codeWithoutComments[i] === "\\" && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (codeWithoutComments[i] === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    if (ch === "{") {
+      depth++;
+      sawOpenBrace = true;
+    } else if (ch === "}") {
+      depth--;
+      if (depth < 0) return false;
+    }
+    i++;
+  }
+
+  return sawOpenBrace && depth === 0;
+}
+
+/**
  * Java ソースコードから SeasarClassIR を抽出するパーサー
  * JavaParser CLI (JAR) が指定/存在する場合はそれを実行し、
  * なければ標準の精密正規表現/トークンアナライザーで構文解析を行う
@@ -77,23 +181,25 @@ export class SeasarJavaParser {
    * 内蔵アナライザーによる Java クラス・アノテーション・メソッドの抽出
    */
   private parseWithBuiltinAnalyzer(source: string, filePath: string): SeasarClassIR {
+    const codeWithoutComments = stripJavaComments(source);
+
     // 1. パッケージ名
-    const packageMatch = source.match(/package\s+([a-zA-Z0-9_.]+)\s*;/);
+    const packageMatch = codeWithoutComments.match(/package\s+([a-zA-Z0-9_.]+)\s*;/);
     const packageName = packageMatch ? packageMatch[1] : "";
 
     // 1b. import 文の抽出 (static import, ワイルドカード含む)
     const imports: string[] = [];
     const importRegex = /import\s+(?:static\s+)?([a-zA-Z0-9_.*]+)\s*;/g;
     let importMatch: RegExpExecArray | null;
-    while ((importMatch = importRegex.exec(source)) !== null) {
+    while ((importMatch = importRegex.exec(codeWithoutComments)) !== null) {
       imports.push(importMatch[1].trim());
     }
 
     // 2. クラス名またはインタフェース名
-    const classMatch = source.match(
-      /(?:public\s+|abstract\s+|final\s+)*(class|interface)\s+([a-zA-Z0-9_]+)/
+    const classMatch = codeWithoutComments.match(
+      /(?:^|[;\n])\s*(?:@[a-zA-Z0-9_]+(?:\([^)]*\))?\s*)*(?:(?:public|protected|private|abstract|final|static)\s+)*(class|interface)\s+([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\s*<[^{};]+>)?(?:\s+(?:extends|implements)\s+[^{};]+)?\s*\{/m
     );
-    if (!classMatch) {
+    if (!classMatch || !hasBalancedBraces(codeWithoutComments)) {
       throw new Error(`Failed to parse ${filePath}: No valid class or interface declaration found`);
     }
     const isInterface = classMatch[1] === "interface";
