@@ -16,6 +16,7 @@ export * from "./dao/dialect";
 export * from "./dao/database";
 export * from "./dao/loadSql";
 export * from "./dao/mapping";
+export * from "./dao/twoWaySql";
 export * from "./dao/autoSql";
 export * from "./dao/drivers";
 export * from "./dao/pool";

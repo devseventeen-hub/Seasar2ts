@@ -6,7 +6,7 @@ This document describes how to use the `Seasar2ts Converter` to migrate your exi
 
 Before using the converter, ensure your environment meets the following requirements:
 - **Node.js**: Version 22.23.4 or higher (Node 22 LTS recommended).
-- **Java Runtime**: JDK 1.8 or higher (required for the `JavaParser` component). JDK 17 or later  recommended.
+- **Java Runtime (Optional)**: Not required for default conversion (which uses the built-in `java-parser` CST parser in Node.js). JDK 1.8+ (JDK 17+ recommended) is only required when passing an external JavaParser CLI JAR via `--jar`.
 - **Source Assets**: A collection of `.java`, `.dicon`, and `.sql` files from your Seasar2 project.
 
 ## Basic Workflow
@@ -46,7 +46,7 @@ npx seasar2ts -i ./source_dir -o ./output_dir
 The converter will produce a structured project in the `output_dir`:
 - `src/action/`: Generated Action and Form classes (`*Action.ts`, `*Form.ts`).
 - `src/logic/`: Generated Logic classes.
-- `src/dao/`: Generated DAO implementations.
+- `src/dao/`: Generated DAO implementations (passing `paramNames` to `executeAutoOrFileQuery` for S2Dao 2-way SQL parameter binding and automatic query fallback).
 - `src/entity/`: Generated POJO/Bean equivalents.
 - `src/dicon/`: Generated TypeScript container configuration files from `.dicon` (e.g., `app.dicon.ts` with `configureAppContainer`).
 - `src/sql/`: Re-positioned `.sql` files.
@@ -64,7 +64,8 @@ By default, the converter uses a **Continue-on-Error** strategy:
 
 ### 5. Java Import Resolution & Standard Library Handling
 - **Two-Pass Symbol Resolution**: The converter parses all Java files first to build a project-wide symbol table, resolving relative TypeScript imports (`./` or `../<layer>/`) accurately from Java `import` statements and package declarations rather than relying solely on class name suffixes.
-- **Standard Java & Framework Type Mapping**: Common Java standard library and servlet/Seasar2 types (e.g., `List`, `Map`, `Optional`, `BigDecimal`, `LocalDateTime`, `HttpServletRequest`, `HttpSession`) are mapped to idiomatic TypeScript equivalents (`T[]`, `Record<string, V>`, `T | null`, `number`, `Date`, `any`) and excluded from broken local file imports.
+- **Standard Java & Framework Type Mapping**: Common Java standard library and servlet/Seasar2 types (e.g., `List`, `Map`, `Optional`, `BigDecimal`, `LocalDateTime`, `byte[]`, `HttpServletRequest`, `HttpSession`) are mapped to idiomatic TypeScript equivalents (`T[]`, `Record<string, V>`, `T | null`, `number`, `Date`, `Uint8Array`, `any`) and excluded from broken local file imports.
+- **Java Language Constructs**: Supports `class`, `interface`, `enum` (`export enum`), `record` (components mapped to typed properties), varargs (`String...`), nested generics, complex annotations, and isolated inner classes/interfaces.
 - **External Third-Party Libraries**: Unresolved external Java imports (e.g., Apache Commons or third-party utilities) are emitted as explicit `// TODO: [Seasar2ts] External Java import ...` comments to assist manual porting.
 
 ## Example Scenario
@@ -76,7 +77,7 @@ To convert a simple "User Management" module:
 3. **Result**: You receive a ready-to-run TypeScript application where `UserAction` is automatically injected into `UserLogic`, and `UserDao` handles SQL execution via the `@seasar2ts/core` runtime.
 
 ## Troubleshooting
-- **JavaParser Errors**: Ensure `JAVA_HOME` is correctly set if the parser fails to initialize.
+- **JavaParser Errors**: Default parsing runs directly in Node.js via `java-parser` without a JDK. Only if you explicitly pass `--jar <path>` for external JavaParser CLI execution, ensure Java and `JAVA_HOME` are properly configured.
 - **Mapping Issues**: If a specific SQL query is not mapped correctly, check the `.sql` file naming convention to ensure it matches the expected `S2Dao` patterns.
 - **dicon Parsing Errors**: Ensure the `.dicon` file follows the standard Seasar2 nested container XML structure for correct hierarchy detection.
 - **Conversion Logic Errors**: If AOP or DI rules are not correctly mapped, verify the source configuration in the `.dicon` file.

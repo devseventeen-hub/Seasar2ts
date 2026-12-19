@@ -2,6 +2,7 @@ import { Database } from "./database";
 import { DbDialect, defaultDialect } from "./dialect";
 import { loadSql } from "./loadSql";
 import { mapRowToBean, mapRowsToBeans, snakeToCamel } from "./mapping";
+import { buildTwoWaySqlContext, evaluateTwoWaySql } from "./twoWaySql";
 import { getCurrentTxConnection } from "../aop/txInterceptor";
 import * as fs from "fs";
 import * as path from "path";
@@ -178,46 +179,54 @@ export interface AutoOrFileQueryOptions<T = any> {
   methodName: string;
   sqlRelativePath?: string;
   args: any[];
+  paramNames?: string[];
+  namedParams?: Record<string, any>;
   entityClass?: new () => T;
 }
 
 /**
  * SQL-first と自動クエリ生成のハイブリッド実行ヘルパー
- * SQLファイルが存在すればそれを実行し、存在しなければメソッド名規約からSQLを自動生成する
+ * SQLファイルが存在すれば 2-way SQL として評価・実行し、存在しなければメソッド名規約からSQLを自動生成する
  */
 export async function executeAutoOrFileQuery<T = any>(
   options: AutoOrFileQueryOptions<T>
 ): Promise<any> {
-  const { db, daoName, methodName, sqlRelativePath, args, entityClass } = options;
+  const { db, daoName, methodName, sqlRelativePath, args, paramNames, namedParams, entityClass } = options;
   const effectiveDb = getCurrentTxConnection() || db;
+  const dialect = effectiveDb.dialect || defaultDialect;
 
   let sql: string | undefined;
   let params: any[] = args;
   let queryType: "selectOne" | "selectList" | "execute" = "selectOne";
 
-  // 1. SQL ファイルが存在するか確認 (SQL-first 優先)
+  // 1. SQL ファイルが存在するか確認 (SQL-first 優先 + S2Dao 2-way SQL 評価)
   if (sqlRelativePath) {
     try {
-      sql = loadSql(sqlRelativePath);
-      // パラメータ置換 (シンプルな配列渡しまたは単一値)
-      params = args.length === 1 ? args[0] : args;
-    } catch {
-      // 見つからなければ自動生成へフォールバック
-      sql = undefined;
+      const rawSql = loadSql(sqlRelativePath);
+      const context = buildTwoWaySqlContext(args, paramNames, namedParams);
+      const evaluated = evaluateTwoWaySql(rawSql, context, dialect);
+      sql = evaluated.sql;
+      params = evaluated.params;
+    } catch (err: any) {
+      // ファイルが存在しない場合のみ自動生成へフォールバック
+      if (err && typeof err.message === "string" && err.message.startsWith("SQL file not found:")) {
+        sql = undefined;
+      } else {
+        throw err;
+      }
     }
   }
 
   // 2. SQL ファイルが無ければ規約から自動生成 (方言を db インスタンスから取得)
   if (!sql) {
     const tableName = inferTableName(daoName);
-    const dialect = effectiveDb.dialect || defaultDialect;
     const gen = AutoSqlGenerator.generate(tableName, methodName, args, dialect);
     sql = gen.sql;
     params = gen.params;
     queryType = gen.type;
   } else {
-    // SQL ファイルからの場合、戻り値の型判定
-    if (/^(?:update|insert|delete)/i.test(methodName)) {
+    // SQL ファイルからの場合、メソッド名・SQL種別から実行種別を判定
+    if (/^(?:update|insert|delete)/i.test(methodName) || /^\s*(?:INSERT|UPDATE|DELETE)\b/i.test(sql)) {
       queryType = "execute";
     } else if (/(?:All|List)$/i.test(methodName)) {
       queryType = "selectList";

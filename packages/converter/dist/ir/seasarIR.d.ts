@@ -29,6 +29,10 @@ export interface SeasarClassIR {
     packageName: string;
     className: string;
     isInterface: boolean;
+    isEnum?: boolean;
+    isRecord?: boolean;
+    enumConstants?: string[];
+    innerClasses?: SeasarClassIR[];
     layer: ComponentLayer;
     annotations: string[];
     fields: SeasarFieldIR[];

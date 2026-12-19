@@ -45,6 +45,11 @@ export declare class SeasarTsGenerator {
      */
     generateClassCode(ir: SeasarClassIR, context?: GeneratorContext): string;
     /**
+     * Enum の TypeScript コード生成
+     */
+    generateEnumCode(ir: SeasarClassIR): string;
+    private generateInnerTypeCode;
+    /**
      * Entity / POJO Bean の TypeScript コード生成
      */
     generateEntityCode(ir: SeasarClassIR, context?: GeneratorContext): string;

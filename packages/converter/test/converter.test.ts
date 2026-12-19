@@ -59,6 +59,8 @@ describe("Seasar2ts Converter (Java -> TS)", () => {
     expect(tsCode).toContain("executeAutoOrFileQuery");
     expect(tsCode).toContain("sqlRelativePath: \"user/find.sql\"");
     expect(tsCode).toContain("sqlRelativePath: \"user/update.sql\"");
+    expect(tsCode).toContain('paramNames: ["id"]');
+    expect(tsCode).toContain('paramNames: ["user"]');
   });
 
   it("should generate auto-query code when no @Sql is specified", () => {

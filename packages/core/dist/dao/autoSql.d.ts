@@ -33,11 +33,13 @@ export interface AutoOrFileQueryOptions<T = any> {
     methodName: string;
     sqlRelativePath?: string;
     args: any[];
+    paramNames?: string[];
+    namedParams?: Record<string, any>;
     entityClass?: new () => T;
 }
 /**
  * SQL-first と自動クエリ生成のハイブリッド実行ヘルパー
- * SQLファイルが存在すればそれを実行し、存在しなければメソッド名規約からSQLを自動生成する
+ * SQLファイルが存在すれば 2-way SQL として評価・実行し、存在しなければメソッド名規約からSQLを自動生成する
  */
 export declare function executeAutoOrFileQuery<T = any>(options: AutoOrFileQueryOptions<T>): Promise<any>;
 //# sourceMappingURL=autoSql.d.ts.map

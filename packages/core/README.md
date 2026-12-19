@@ -21,9 +21,10 @@ Provides a standard DI container based on `inversify`.
 
 ### 3. DAO & Mapping
 Provides the runtime layer for S2Dao-style SQL execution and bean mapping.
+- **2-way SQL Engine**: Evaluates S2Dao-style `.sql` templates (`evaluateTwoWaySql`) with `/*param*/dummy` bind variable replacement, dialect-aware placeholders (`?` vs. `$1, $2...`), array expansion for `IN /*ids*/(...)`, dynamic `/*IF ...*/.../*ELSE*/.../*END*/` and `/*BEGIN*/.../*END*/` blocks, safe `/*$param*/` embedding, and single-DTO fallback (`update(user)`).
 - **Bean Mapping**: Automatically maps `snake_case` database columns to `camelCase` properties.
 - **Prefix Handling**: Supports stripping prefixes (e.g., `user_name` $\rightarrow$ `name`) to simplify entity definitions.
-- **Automatic Query Generation**: Generates standard queries (e.g., `selectById`) from method names and bean properties.
+- **Automatic Query Generation**: Generates standard queries (e.g., `selectById`) from method names and bean properties via `executeAutoOrFileQuery` when no external `.sql` file is present.
 - **Location**: `packages/core/src/dao/`
 
 ### 4. Multi-Database Support

@@ -37,6 +37,7 @@ exports.SeasarJavaParser = void 0;
 exports.cleanDocComment = cleanDocComment;
 const fs = __importStar(require("fs"));
 const child_process_1 = require("child_process");
+const java_parser_1 = require("java-parser");
 /**
  * JavaDoc コメント文字列（/** ... *\/）をクリーンなテキストに整形する
  */
@@ -53,105 +54,9 @@ function cleanDocComment(raw) {
     return cleaned || undefined;
 }
 /**
- * Strips line and block comments from Java source while preserving newlines
- * and keeping string/character literals intact.
- */
-function stripJavaComments(source) {
-    let out = "";
-    let i = 0;
-    const len = source.length;
-    while (i < len) {
-        const ch = source[i];
-        const next = source[i + 1];
-        // String or char literal
-        if (ch === "\"" || ch === "'") {
-            const quote = ch;
-            out += ch;
-            i++;
-            while (i < len) {
-                const c = source[i];
-                out += c;
-                if (c === "\\" && i + 1 < len) {
-                    i++;
-                    out += source[i];
-                }
-                else if (c === quote) {
-                    i++;
-                    break;
-                }
-                i++;
-            }
-            continue;
-        }
-        // Line comment
-        if (ch === "/" && next === "/") {
-            i += 2;
-            while (i < len && source[i] !== "\n") {
-                i++;
-            }
-            continue;
-        }
-        // Block / JavaDoc comment
-        if (ch === "/" && next === "*") {
-            i += 2;
-            while (i < len && !(source[i] === "*" && source[i + 1] === "/")) {
-                if (source[i] === "\n") {
-                    out += "\n";
-                }
-                i++;
-            }
-            i += 2;
-            continue;
-        }
-        out += ch;
-        i++;
-    }
-    return out;
-}
-/**
- * Checks that curly braces are balanced (and at least one block exists)
- * in comment-stripped Java code, ignoring braces inside string/char literals.
- */
-function hasBalancedBraces(codeWithoutComments) {
-    let depth = 0;
-    let sawOpenBrace = false;
-    let i = 0;
-    const len = codeWithoutComments.length;
-    while (i < len) {
-        const ch = codeWithoutComments[i];
-        if (ch === "\"" || ch === "'") {
-            const quote = ch;
-            i++;
-            while (i < len) {
-                if (codeWithoutComments[i] === "\\" && i + 1 < len) {
-                    i += 2;
-                    continue;
-                }
-                if (codeWithoutComments[i] === quote) {
-                    i++;
-                    break;
-                }
-                i++;
-            }
-            continue;
-        }
-        if (ch === "{") {
-            depth++;
-            sawOpenBrace = true;
-        }
-        else if (ch === "}") {
-            depth--;
-            if (depth < 0)
-                return false;
-        }
-        i++;
-    }
-    return sawOpenBrace && depth === 0;
-}
-/**
  * Java ソースコードから SeasarClassIR を抽出するパーサー
  * JavaParser CLI (JAR) が指定/存在する場合はそれを実行し、
- * なければ標準の精密正規表現/トークンアナライザーで構文解析を行う
+ * なければ同梱の TypeScript/JavaScript 製 Java CST パーサー (java-parser) で構文解析を行う
  */
 class SeasarJavaParser {
     jarPath;
@@ -178,75 +83,544 @@ class SeasarJavaParser {
                 });
                 const res = JSON.parse(output);
                 if (!res.imports) {
-                    const imports = [];
-                    const importRegex = /import\s+(?:static\s+)?([a-zA-Z0-9_.*]+)\s*;/g;
-                    let importMatch;
-                    while ((importMatch = importRegex.exec(source)) !== null) {
-                        imports.push(importMatch[1].trim());
-                    }
-                    res.imports = imports;
+                    res.imports = this.extractImportsOnly(source);
                 }
                 return res;
             }
             catch (e) {
-                // フォールバック
                 console.warn(`[SeasarJavaParser] JavaParser CLI failed, falling back to builtin parser:`, e);
             }
         }
-        return this.parseWithBuiltinAnalyzer(source, filePath);
+        return this.parseWithCstAnalyzer(source, filePath);
+    }
+    extractImportsOnly(source) {
+        try {
+            const cst = (0, java_parser_1.parse)(source);
+            const ord = cst?.children?.ordinaryCompilationUnit?.[0]?.children;
+            return this.extractImportsFromCst(ord, source);
+        }
+        catch {
+            return [];
+        }
     }
     /**
-     * 内蔵アナライザーによる Java クラス・アノテーション・メソッドの抽出
+     * java-parser CST を用いた高精度な Java 構文解析
      */
-    parseWithBuiltinAnalyzer(source, filePath) {
-        const codeWithoutComments = stripJavaComments(source);
-        // 1. パッケージ名
-        const packageMatch = codeWithoutComments.match(/package\s+([a-zA-Z0-9_.]+)\s*;/);
-        const packageName = packageMatch ? packageMatch[1] : "";
-        // 1b. import 文の抽出 (static import, ワイルドカード含む)
-        const imports = [];
-        const importRegex = /import\s+(?:static\s+)?([a-zA-Z0-9_.*]+)\s*;/g;
-        let importMatch;
-        while ((importMatch = importRegex.exec(codeWithoutComments)) !== null) {
-            imports.push(importMatch[1].trim());
+    parseWithCstAnalyzer(source, filePath) {
+        let cst;
+        try {
+            cst = (0, java_parser_1.parse)(source);
         }
-        // 2. クラス名またはインタフェース名
-        const classMatch = codeWithoutComments.match(/(?:^|[;\n])\s*(?:@[a-zA-Z0-9_]+(?:\([^)]*\))?\s*)*(?:(?:public|protected|private|abstract|final|static)\s+)*(class|interface)\s+([a-zA-Z_$][a-zA-Z0-9_$]*)(?:\s*<[^{};]+>)?(?:\s+(?:extends|implements)\s+[^{};]+)?\s*\{/m);
-        if (!classMatch || !hasBalancedBraces(codeWithoutComments)) {
+        catch (err) {
+            const concise = this.formatJavaParserError(err?.message || String(err));
+            throw new Error(`Failed to parse ${filePath}: ${concise}`);
+        }
+        const ord = cst?.children?.ordinaryCompilationUnit?.[0]?.children;
+        if (!ord) {
+            throw new Error(`Failed to parse ${filePath}: No valid compilation unit found`);
+        }
+        const packageName = this.extractPackageName(ord, source);
+        const imports = this.extractImportsFromCst(ord, source);
+        const comments = Array.isArray(cst.comments) ? cst.comments : [];
+        const typeDecls = ord.typeDeclaration || [];
+        if (typeDecls.length === 0) {
             throw new Error(`Failed to parse ${filePath}: No valid class or interface declaration found`);
         }
-        const isInterface = classMatch[1] === "interface";
-        const className = classMatch[2];
-        // 3. レイヤー判定 (命名規約 & パッケージ)
-        const layer = this.determineLayer(className, packageName);
-        // 4. クラスレベル JavaDoc コメントの抽出
-        const classDocMatch = source.match(/(\/\*\*([^*]|\*(?!\/))*?\*\/)\s*(?:@[a-zA-Z0-9_]+(?:\([^)]*\))?\s*)*(?:public\s+|abstract\s+|final\s+)*(?:class|interface)\s+[a-zA-Z0-9_]+/);
-        const docComment = classDocMatch ? cleanDocComment(classDocMatch[1]) : undefined;
-        // 5. クラスアノテーション
-        const annotations = [];
-        const classAnnotationMatches = source.match(/@([a-zA-Z0-9_]+)(?:\([^)]*\))?\s*(?:public|class|interface)/g);
-        if (classAnnotationMatches) {
-            for (const m of classAnnotationMatches) {
-                const name = m.replace(/@([a-zA-Z0-9_]+).*/, "$1");
-                annotations.push(name);
+        const ctx = {
+            source,
+            filePath,
+            packageName,
+            imports,
+            comments
+        };
+        // public なトップレベル宣言を優先し、なければ先頭の宣言を採用
+        const parsedTopTypes = [];
+        let primaryPublicIndex = -1;
+        for (const td of typeDecls) {
+            const tdChildren = td.children || {};
+            const classDecl = tdChildren.classDeclaration?.[0];
+            const ifaceDecl = tdChildren.interfaceDeclaration?.[0];
+            if (classDecl) {
+                const isPublic = this.hasPublicModifier(classDecl.children?.classModifier);
+                const ir = this.extractClassDeclaration(classDecl, ctx, true);
+                if (ir) {
+                    if (isPublic && primaryPublicIndex === -1)
+                        primaryPublicIndex = parsedTopTypes.length;
+                    parsedTopTypes.push(ir);
+                }
+            }
+            else if (ifaceDecl) {
+                const isPublic = this.hasPublicModifier(ifaceDecl.children?.interfaceModifier);
+                const ir = this.extractInterfaceDeclaration(ifaceDecl, ctx, true);
+                if (ir) {
+                    if (isPublic && primaryPublicIndex === -1)
+                        primaryPublicIndex = parsedTopTypes.length;
+                    parsedTopTypes.push(ir);
+                }
             }
         }
-        // 6. フィールド抽出
-        const fields = this.extractFields(source);
-        // 7. メソッド抽出
-        const methods = this.extractMethods(source, className, layer);
-        return {
-            packageName,
-            className,
-            isInterface,
-            layer,
-            annotations,
-            fields,
-            methods,
-            docComment,
-            imports,
-            sourceFilePath: filePath
+        if (parsedTopTypes.length === 0) {
+            throw new Error(`Failed to parse ${filePath}: No valid class or interface declaration found`);
+        }
+        const primary = parsedTopTypes[primaryPublicIndex !== -1 ? primaryPublicIndex : 0];
+        return primary;
+    }
+    extractPackageName(ord, source) {
+        const pkgNode = ord.packageDeclaration?.[0];
+        if (!pkgNode?.children?.Identifier)
+            return "";
+        return pkgNode.children.Identifier.map((t) => t.image).join(".");
+    }
+    extractImportsFromCst(ord, source) {
+        const imports = [];
+        const importNodes = ord?.importDeclaration || [];
+        for (const imp of importNodes) {
+            const c = imp.children || {};
+            const pkgOrType = c.packageOrTypeName?.[0];
+            if (!pkgOrType)
+                continue;
+            const base = this.sliceNode(pkgOrType, source).replace(/\s+/g, "");
+            if (c.Star) {
+                imports.push(`${base}.*`);
+            }
+            else {
+                imports.push(base);
+            }
+        }
+        return imports;
+    }
+    extractClassDeclaration(classDecl, ctx, includeFileContext) {
+        const children = classDecl.children || {};
+        const { annotations } = this.extractModifiersAndAnnotations(children.classModifier, ctx.source);
+        const docComment = this.findLeadingDocComment(ctx.comments, classDecl.location?.startOffset, ctx.source);
+        if (children.normalClassDeclaration?.[0]) {
+            const norm = children.normalClassDeclaration[0].children;
+            const className = this.extractTypeIdentifier(norm.typeIdentifier?.[0]);
+            if (!className)
+                return null;
+            const layer = this.determineLayer(className, ctx.packageName);
+            const bodyDecls = norm.classBody?.[0]?.children?.classBodyDeclaration || [];
+            const { fields, methods, innerClasses } = this.extractClassBodyMembers(bodyDecls, className, layer, ctx);
+            return this.buildClassIr({
+                ctx,
+                className,
+                isInterface: false,
+                layer,
+                annotations,
+                fields,
+                methods,
+                innerClasses,
+                docComment,
+                includeFileContext
+            });
+        }
+        if (children.enumDeclaration?.[0]) {
+            const enumDecl = children.enumDeclaration[0].children;
+            const className = this.extractTypeIdentifier(enumDecl.typeIdentifier?.[0]);
+            if (!className)
+                return null;
+            const layer = this.determineLayer(className, ctx.packageName);
+            const enumBody = enumDecl.enumBody?.[0]?.children || {};
+            const enumConsts = (enumBody.enumConstantList?.[0]?.children?.enumConstant || [])
+                .map((c) => c.children?.Identifier?.[0]?.image)
+                .filter((n) => typeof n === "string");
+            const bodyDecls = enumBody.enumBodyDeclarations?.[0]?.children?.classBodyDeclaration || [];
+            const { fields, methods, innerClasses } = this.extractClassBodyMembers(bodyDecls, className, layer, ctx);
+            return this.buildClassIr({
+                ctx,
+                className,
+                isInterface: false,
+                isEnum: true,
+                enumConstants: enumConsts,
+                layer,
+                annotations,
+                fields,
+                methods,
+                innerClasses,
+                docComment,
+                includeFileContext
+            });
+        }
+        if (children.recordDeclaration?.[0]) {
+            const recDecl = children.recordDeclaration[0].children;
+            const className = this.extractTypeIdentifier(recDecl.typeIdentifier?.[0]);
+            if (!className)
+                return null;
+            const layer = this.determineLayer(className, ctx.packageName);
+            const recordFields = this.extractRecordComponents(recDecl.recordHeader?.[0], ctx);
+            const recBodyDecls = (recDecl.recordBody?.[0]?.children?.recordBodyDeclaration || [])
+                .flatMap((rb) => rb.children?.classBodyDeclaration || []);
+            const { fields: bodyFields, methods, innerClasses } = this.extractClassBodyMembers(recBodyDecls, className, layer, ctx);
+            return this.buildClassIr({
+                ctx,
+                className,
+                isInterface: false,
+                isRecord: true,
+                layer,
+                annotations,
+                fields: [...recordFields, ...bodyFields],
+                methods,
+                innerClasses,
+                docComment,
+                includeFileContext
+            });
+        }
+        return null;
+    }
+    extractInterfaceDeclaration(ifaceDecl, ctx, includeFileContext) {
+        const children = ifaceDecl.children || {};
+        const { annotations } = this.extractModifiersAndAnnotations(children.interfaceModifier, ctx.source);
+        const docComment = this.findLeadingDocComment(ctx.comments, ifaceDecl.location?.startOffset, ctx.source);
+        if (children.normalInterfaceDeclaration?.[0]) {
+            const norm = children.normalInterfaceDeclaration[0].children;
+            const className = this.extractTypeIdentifier(norm.typeIdentifier?.[0]);
+            if (!className)
+                return null;
+            const layer = this.determineLayer(className, ctx.packageName);
+            const members = norm.interfaceBody?.[0]?.children?.interfaceMemberDeclaration || [];
+            const fields = [];
+            const methods = [];
+            const innerClasses = [];
+            for (const m of members) {
+                const mc = m.children || {};
+                if (mc.constantDeclaration?.[0]) {
+                    fields.push(...this.extractConstantDeclaration(mc.constantDeclaration[0], ctx));
+                }
+                else if (mc.interfaceMethodDeclaration?.[0]) {
+                    const methodIr = this.extractMethodDeclaration(mc.interfaceMethodDeclaration[0], "interfaceMethodModifier", className, layer, ctx);
+                    if (methodIr)
+                        methods.push(methodIr);
+                }
+                else if (mc.classDeclaration?.[0]) {
+                    const inner = this.extractClassDeclaration(mc.classDeclaration[0], ctx, false);
+                    if (inner)
+                        innerClasses.push(inner);
+                }
+                else if (mc.interfaceDeclaration?.[0]) {
+                    const inner = this.extractInterfaceDeclaration(mc.interfaceDeclaration[0], ctx, false);
+                    if (inner)
+                        innerClasses.push(inner);
+                }
+            }
+            return this.buildClassIr({
+                ctx,
+                className,
+                isInterface: true,
+                layer,
+                annotations,
+                fields,
+                methods,
+                innerClasses,
+                docComment,
+                includeFileContext
+            });
+        }
+        if (children.annotationInterfaceDeclaration?.[0]) {
+            const annIface = children.annotationInterfaceDeclaration[0].children;
+            const className = this.extractTypeIdentifier(annIface.typeIdentifier?.[0]);
+            if (!className)
+                return null;
+            const layer = this.determineLayer(className, ctx.packageName);
+            return this.buildClassIr({
+                ctx,
+                className,
+                isInterface: true,
+                layer,
+                annotations,
+                fields: [],
+                methods: [],
+                innerClasses: [],
+                docComment,
+                includeFileContext
+            });
+        }
+        return null;
+    }
+    buildClassIr(args) {
+        const ir = {
+            packageName: args.ctx.packageName,
+            className: args.className,
+            isInterface: args.isInterface,
+            layer: args.layer,
+            annotations: args.annotations,
+            fields: args.fields,
+            methods: args.methods,
+            docComment: args.docComment,
+            imports: args.includeFileContext ? args.ctx.imports : undefined,
+            sourceFilePath: args.includeFileContext ? args.ctx.filePath : undefined
         };
+        if (args.isEnum) {
+            ir.isEnum = true;
+            ir.enumConstants = args.enumConstants || [];
+        }
+        if (args.isRecord) {
+            ir.isRecord = true;
+        }
+        if (args.innerClasses.length > 0) {
+            ir.innerClasses = args.innerClasses;
+        }
+        return ir;
+    }
+    extractClassBodyMembers(bodyDecls, ownerClassName, ownerLayer, ctx) {
+        const fields = [];
+        const methods = [];
+        const innerClasses = [];
+        for (const decl of bodyDecls) {
+            const member = decl.children?.classMemberDeclaration?.[0]?.children;
+            if (!member)
+                continue;
+            if (member.fieldDeclaration?.[0]) {
+                fields.push(...this.extractFieldDeclaration(member.fieldDeclaration[0], ctx));
+            }
+            else if (member.methodDeclaration?.[0]) {
+                const methodIr = this.extractMethodDeclaration(member.methodDeclaration[0], "methodModifier", ownerClassName, ownerLayer, ctx);
+                if (methodIr)
+                    methods.push(methodIr);
+            }
+            else if (member.classDeclaration?.[0]) {
+                const inner = this.extractClassDeclaration(member.classDeclaration[0], ctx, false);
+                if (inner)
+                    innerClasses.push(inner);
+            }
+            else if (member.interfaceDeclaration?.[0]) {
+                const inner = this.extractInterfaceDeclaration(member.interfaceDeclaration[0], ctx, false);
+                if (inner)
+                    innerClasses.push(inner);
+            }
+        }
+        return { fields, methods, innerClasses };
+    }
+    extractRecordComponents(recordHeader, ctx) {
+        if (!recordHeader)
+            return [];
+        const comps = recordHeader.children?.recordComponentList?.[0]?.children?.recordComponent || [];
+        const fields = [];
+        for (const rc of comps) {
+            const c = rc.children || {};
+            const baseType = this.extractTypeText(c.unannType?.[0], ctx.source);
+            if (!baseType)
+                continue;
+            let name = "";
+            let type = baseType;
+            if (c.Identifier?.[0]) {
+                name = c.Identifier[0].image;
+            }
+            else if (c.variableArityRecordComponent?.[0]) {
+                const varComp = c.variableArityRecordComponent[0].children || {};
+                name = varComp.Identifier?.[0]?.image || "";
+                type = `${baseType}[]`;
+            }
+            if (!name)
+                continue;
+            const docComment = this.findLeadingDocComment(ctx.comments, rc.location?.startOffset, ctx.source);
+            fields.push({
+                name,
+                type,
+                visibility: "public",
+                isBinding: false,
+                docComment
+            });
+        }
+        return fields;
+    }
+    extractFieldDeclaration(fieldNode, ctx) {
+        return this.extractFieldLikeDeclaration(fieldNode, "fieldModifier", "public", ctx);
+    }
+    extractConstantDeclaration(constNode, ctx) {
+        return this.extractFieldLikeDeclaration(constNode, "constantModifier", "public", ctx);
+    }
+    extractFieldLikeDeclaration(declNode, modifierKey, defaultVisibility, ctx) {
+        const c = declNode.children || {};
+        const { visibility, annotations } = this.extractModifiersAndAnnotations(c[modifierKey], ctx.source, defaultVisibility);
+        const baseType = this.extractTypeText(c.unannType?.[0], ctx.source);
+        if (!baseType)
+            return [];
+        const isBinding = annotations.some(a => a === "Binding" || a === "Inject" || a === "Autowired");
+        const docComment = this.findLeadingDocComment(ctx.comments, declNode.location?.startOffset, ctx.source);
+        const declarators = c.variableDeclaratorList?.[0]?.children?.variableDeclarator || [];
+        const results = [];
+        for (const d of declarators) {
+            const varId = d.children?.variableDeclaratorId?.[0]?.children;
+            const name = varId?.Identifier?.[0]?.image;
+            if (!name)
+                continue;
+            const extraDims = this.extractDimsText(varId?.dims?.[0], ctx.source);
+            results.push({
+                name,
+                type: `${baseType}${extraDims}`,
+                visibility,
+                isBinding,
+                docComment
+            });
+        }
+        return results;
+    }
+    extractMethodDeclaration(methodNode, modifierKey, ownerClassName, ownerLayer, ctx) {
+        const c = methodNode.children || {};
+        const { annotations, rawAnnotations } = this.extractModifiersAndAnnotations(c[modifierKey], ctx.source);
+        const docComment = this.findLeadingDocComment(ctx.comments, methodNode.location?.startOffset, ctx.source);
+        const header = c.methodHeader?.[0]?.children;
+        if (!header)
+            return null;
+        const resultNode = header.result?.[0];
+        const returnType = resultNode ? this.extractTypeText(resultNode, ctx.source) : "void";
+        const declarator = header.methodDeclarator?.[0]?.children;
+        const name = declarator?.Identifier?.[0]?.image;
+        if (!name)
+            return null;
+        // @Sql("...") / @Sql(value = "...") の抽出
+        let sqlFile;
+        for (const rawAnn of rawAnnotations) {
+            const sqlMatch = rawAnn.match(/^@Sql\s*\(\s*(?:value\s*=\s*)?["']([^"']+)["']\s*\)/);
+            if (sqlMatch) {
+                sqlFile = sqlMatch[1];
+                break;
+            }
+        }
+        const isTransactional = annotations.includes("Transactional") || annotations.includes("Aspect");
+        // パラメータ解析 (CST ベースなのでネストしたジェネリクス・アノテーション引数内のカンマを正確に処理)
+        const parameters = [];
+        const formalParams = declarator?.formalParameterList?.[0]?.children?.formalParameter || [];
+        for (const fp of formalParams) {
+            const fc = fp.children || {};
+            if (fc.variableParaRegularParameter?.[0]) {
+                const reg = fc.variableParaRegularParameter[0].children || {};
+                const pType = this.extractTypeText(reg.unannType?.[0], ctx.source);
+                const varId = reg.variableDeclaratorId?.[0]?.children;
+                const pName = varId?.Identifier?.[0]?.image;
+                if (pType && pName) {
+                    const extraDims = this.extractDimsText(varId?.dims?.[0], ctx.source);
+                    parameters.push({ name: pName, type: `${pType}${extraDims}` });
+                }
+            }
+            else if (fc.variableArityParameter?.[0]) {
+                const arity = fc.variableArityParameter[0].children || {};
+                const pType = this.extractTypeText(arity.unannType?.[0], ctx.source);
+                const pName = arity.Identifier?.[0]?.image;
+                if (pType && pName) {
+                    parameters.push({ name: pName, type: `${pType}[]` });
+                }
+            }
+        }
+        // Action レイヤーの場合のエンドポイントおよび HTTP メソッドの推定
+        let httpMethod;
+        let routePath;
+        if (ownerLayer === "action") {
+            const baseName = ownerClassName.replace(/(?:Action|Controller)$/, "").replace(/^[A-Z]/, ch => ch.toLowerCase());
+            routePath = name === "index" ? `/${baseName}` : `/${baseName}/${name}`;
+            const lower = name.toLowerCase();
+            if (/^(?:submit|insert|update|delete|save|post)/.test(lower)) {
+                httpMethod = "POST";
+            }
+            else if (/^(?:index|show|find|get|list|display)/.test(lower)) {
+                httpMethod = "GET";
+            }
+            else {
+                httpMethod = "ALL";
+            }
+        }
+        return {
+            name,
+            returnType,
+            parameters,
+            sqlFile,
+            isTransactional,
+            annotations,
+            docComment,
+            httpMethod,
+            routePath
+        };
+    }
+    extractModifiersAndAnnotations(modifiers, source, defaultVisibility = "public") {
+        let visibility = defaultVisibility;
+        const annotations = [];
+        const rawAnnotations = [];
+        if (!modifiers) {
+            return { visibility, annotations, rawAnnotations };
+        }
+        for (const mod of modifiers) {
+            const mc = mod.children || {};
+            if (mc.Public)
+                visibility = "public";
+            else if (mc.Protected)
+                visibility = "protected";
+            else if (mc.Private)
+                visibility = "private";
+            else if (mc.annotation?.[0]) {
+                const annNode = mc.annotation[0];
+                const rawAnn = this.sliceNode(annNode, source).trim();
+                rawAnnotations.push(rawAnn);
+                const typeNameNode = annNode.children?.typeName?.[0];
+                if (typeNameNode) {
+                    const fullName = this.sliceNode(typeNameNode, source).replace(/\s+/g, "");
+                    const simpleName = fullName.includes(".") ? fullName.split(".").pop() : fullName;
+                    annotations.push(simpleName);
+                }
+            }
+        }
+        return { visibility, annotations, rawAnnotations };
+    }
+    hasPublicModifier(modifiers) {
+        if (!modifiers)
+            return false;
+        return modifiers.some(m => Boolean(m.children?.Public));
+    }
+    extractTypeIdentifier(node) {
+        return node?.children?.Identifier?.[0]?.image || "";
+    }
+    extractTypeText(node, source) {
+        if (!node?.location)
+            return "";
+        return this.sliceNode(node, source)
+            // 型パラメータ内のアノテーション（例: List<@NonNull String>）を除去
+            .replace(/@[a-zA-Z0-9_.]+(?:\([^)]*\))?\s+/g, "")
+            .replace(/\s+/g, " ")
+            .replace(/\s*<\s*/g, "<")
+            .replace(/\s*>\s*/g, ">")
+            .replace(/\s*,\s*/g, ", ")
+            .replace(/\s*\[\s*\]/g, "[]")
+            .replace(/\s*\.\s*/g, ".")
+            .trim();
+    }
+    extractDimsText(dimsNode, source) {
+        if (!dimsNode?.location)
+            return "";
+        const raw = this.sliceNode(dimsNode, source);
+        const count = (raw.match(/\[\s*\]/g) || []).length;
+        return "[]".repeat(count);
+    }
+    sliceNode(node, source) {
+        if (!node?.location)
+            return "";
+        return source.slice(node.location.startOffset, node.location.endOffset + 1);
+    }
+    findLeadingDocComment(comments, declStartOffset, source) {
+        if (declStartOffset === undefined || comments.length === 0)
+            return undefined;
+        let cursor = declStartOffset;
+        for (let i = comments.length - 1; i >= 0; i--) {
+            const c = comments[i];
+            if (c.endOffset >= cursor)
+                continue;
+            const gap = source.slice(c.endOffset + 1, cursor);
+            if (gap.trim().length > 0) {
+                // コメントと宣言の間にコード・別トークンが挟まっている場合は終了
+                break;
+            }
+            if (c.image.startsWith("/**")) {
+                return cleanDocComment(c.image);
+            }
+            // 通常の行・ブロックコメントを挟んで直前の JavaDoc を辿る
+            cursor = c.startOffset;
+        }
+        return undefined;
+    }
+    formatJavaParserError(rawMessage) {
+        const lines = rawMessage.split("\n").map(l => l.trim()).filter(Boolean);
+        const headline = lines[0] || rawMessage;
+        const foundLine = lines.find(l => l.startsWith("but found:"));
+        const ruleLine = lines.find(l => l.startsWith("->"));
+        return [headline, foundLine, ruleLine].filter(Boolean).join(" ");
     }
     determineLayer(className, packageName) {
         const lowerName = className.toLowerCase();
@@ -264,125 +638,6 @@ class SeasarJavaParser {
         if (lowerPkg.includes(".entity") || lowerPkg.includes(".bean"))
             return "entity";
         return "other";
-    }
-    extractFields(source) {
-        const fields = [];
-        // フィールド宣言をマッチ (JavaDoc, アノテーション, 修飾子, 型, 名前)
-        const fieldRegex = /(?:(\/\*\*([^*]|\*(?!\/))*?\*\/)\s*)?(?:((?:@[a-zA-Z0-9_]+(?:\([^)]*\))?\s*)+)\s*)?(public|protected|private)\s+([a-zA-Z0-9_<>,?\s]+)\s+([a-zA-Z0-9_]+)\s*;/g;
-        let match;
-        while ((match = fieldRegex.exec(source)) !== null) {
-            const rawDoc = match[1];
-            const annotationPart = match[3] || "";
-            const visibility = match[4];
-            const type = match[5].trim();
-            const name = match[6].trim();
-            const isBinding = annotationPart.includes("@Binding") || annotationPart.includes("@Inject") || annotationPart.includes("@Autowired");
-            const docComment = cleanDocComment(rawDoc);
-            fields.push({
-                name,
-                type,
-                visibility,
-                isBinding,
-                docComment
-            });
-        }
-        return fields;
-    }
-    extractMethods(source, className, layer) {
-        const methods = [];
-        // メソッド宣言をマッチ (JavaDoc, アノテーション, 修飾子, 戻り値型, 名前, 引数)
-        const methodRegex = /(?:(\/\*\*([^*]|\*(?!\/))*?\*\/)\s*)?(?:((?:@[a-zA-Z0-9_]+(?:\([^)]*\))?\s*)+)\s*)?(?:public\s+|protected\s+|private\s+)?([a-zA-Z0-9_<>,?\s]+)\s+([a-zA-Z0-9_]+)\s*\(([^)]*)\)\s*(?:throws\s+[^{;]+)?(?:\{|;)/g;
-        let match;
-        while ((match = methodRegex.exec(source)) !== null) {
-            const rawDoc = match[1];
-            const annotationPart = match[3] || "";
-            let returnType = match[4].trim()
-                .replace(/^(?:public|protected|private|static|final|abstract|synchronized)\s+/g, "")
-                .trim();
-            const name = match[5].trim();
-            const paramStr = match[6].trim();
-            // コンストラクタや無効な構文を除外
-            if (returnType.includes("class") || returnType.includes("interface") || name === "if" || name === "while" || name === "for") {
-                continue;
-            }
-            // @Sql("...") の抽出
-            let sqlFile;
-            const sqlMatch = annotationPart.match(/@Sql\s*\(\s*["']([^"']+)["']\s*\)/);
-            if (sqlMatch) {
-                sqlFile = sqlMatch[1];
-            }
-            // @Transactional の抽出
-            const isTransactional = annotationPart.includes("@Transactional") || annotationPart.includes("@Aspect");
-            // アノテーションリスト
-            const annotations = (annotationPart.match(/@([a-zA-Z0-9_]+)/g) || []).map(a => a.substring(1));
-            const docComment = cleanDocComment(rawDoc);
-            // パラメータ解析 (ジェネリクス内のカンマ・空白を考慮)
-            const parameters = [];
-            if (paramStr.length > 0) {
-                const rawParams = [];
-                let angleDepth = 0;
-                let parenDepth = 0;
-                let start = 0;
-                for (let i = 0; i < paramStr.length; i++) {
-                    const ch = paramStr[i];
-                    if (ch === "<")
-                        angleDepth++;
-                    else if (ch === ">")
-                        angleDepth = Math.max(0, angleDepth - 1);
-                    else if (ch === "(")
-                        parenDepth++;
-                    else if (ch === ")")
-                        parenDepth = Math.max(0, parenDepth - 1);
-                    else if (ch === "," && angleDepth === 0 && parenDepth === 0) {
-                        rawParams.push(paramStr.slice(start, i));
-                        start = i + 1;
-                    }
-                }
-                rawParams.push(paramStr.slice(start));
-                for (const raw of rawParams) {
-                    const cleaned = raw
-                        .replace(/@[a-zA-Z0-9_]+(?:\([^)]*\))?\s*/g, "")
-                        .replace(/\bfinal\s+/g, "")
-                        .trim();
-                    const paramMatch = cleaned.match(/^(.+?)\s+([a-zA-Z0-9_$]+)$/);
-                    if (paramMatch) {
-                        parameters.push({
-                            type: paramMatch[1].trim(),
-                            name: paramMatch[2].trim()
-                        });
-                    }
-                }
-            }
-            // Action レイヤーの場合のエンドポイントおよび HTTP メソッドの推定
-            let httpMethod;
-            let routePath;
-            if (layer === "action") {
-                const baseName = className.replace(/(?:Action|Controller)$/, "").replace(/^[A-Z]/, c => c.toLowerCase());
-                routePath = name === "index" ? `/${baseName}` : `/${baseName}/${name}`;
-                const lower = name.toLowerCase();
-                if (/^(?:submit|insert|update|delete|save|post)/.test(lower)) {
-                    httpMethod = "POST";
-                }
-                else if (/^(?:index|show|find|get|list|display)/.test(lower)) {
-                    httpMethod = "GET";
-                }
-                else {
-                    httpMethod = "ALL";
-                }
-            }
-            methods.push({
-                name,
-                returnType,
-                parameters,
-                sqlFile,
-                isTransactional,
-                annotations,
-                docComment,
-                httpMethod,
-                routePath
-            });
-        }
-        return methods;
     }
 }
 exports.SeasarJavaParser = SeasarJavaParser;

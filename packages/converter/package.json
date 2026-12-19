@@ -20,6 +20,7 @@
     "@seasar2ts/core": "*",
     "commander": "^12.1.0",
     "fast-xml-parser": "^5.12.1",
+    "java-parser": "^3.0.1",
     "ts-morph": "^24.0.0"
   },
   "devDependencies": {

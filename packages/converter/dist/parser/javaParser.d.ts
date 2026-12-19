@@ -9,7 +9,7 @@ export declare function cleanDocComment(raw?: string): string | undefined;
 /**
  * Java ソースコードから SeasarClassIR を抽出するパーサー
  * JavaParser CLI (JAR) が指定/存在する場合はそれを実行し、
- * なければ標準の精密正規表現/トークンアナライザーで構文解析を行う
+ * なければ同梱の TypeScript/JavaScript 製 Java CST パーサー (java-parser) で構文解析を行う
  */
 export declare class SeasarJavaParser {
     private jarPath?;
@@ -22,12 +22,30 @@ export declare class SeasarJavaParser {
      * Java ソースコード文字列を解析して SeasarClassIR を構築する
      */
     parseSource(source: string, filePath?: string): SeasarClassIR;
+    private extractImportsOnly;
     /**
-     * 内蔵アナライザーによる Java クラス・アノテーション・メソッドの抽出
+     * java-parser CST を用いた高精度な Java 構文解析
      */
-    private parseWithBuiltinAnalyzer;
+    private parseWithCstAnalyzer;
+    private extractPackageName;
+    private extractImportsFromCst;
+    private extractClassDeclaration;
+    private extractInterfaceDeclaration;
+    private buildClassIr;
+    private extractClassBodyMembers;
+    private extractRecordComponents;
+    private extractFieldDeclaration;
+    private extractConstantDeclaration;
+    private extractFieldLikeDeclaration;
+    private extractMethodDeclaration;
+    private extractModifiersAndAnnotations;
+    private hasPublicModifier;
+    private extractTypeIdentifier;
+    private extractTypeText;
+    private extractDimsText;
+    private sliceNode;
+    private findLeadingDocComment;
+    private formatJavaParserError;
     private determineLayer;
-    private extractFields;
-    private extractMethods;
 }
 //# sourceMappingURL=javaParser.d.ts.map

@@ -30,6 +30,7 @@ __exportStar(require("./dao/dialect"), exports);
 __exportStar(require("./dao/database"), exports);
 __exportStar(require("./dao/loadSql"), exports);
 __exportStar(require("./dao/mapping"), exports);
+__exportStar(require("./dao/twoWaySql"), exports);
 __exportStar(require("./dao/autoSql"), exports);
 __exportStar(require("./dao/drivers"), exports);
 __exportStar(require("./dao/pool"), exports);

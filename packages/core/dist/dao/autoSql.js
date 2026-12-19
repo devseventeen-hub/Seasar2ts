@@ -7,6 +7,7 @@ exports.executeAutoOrFileQuery = executeAutoOrFileQuery;
 const dialect_1 = require("./dialect");
 const loadSql_1 = require("./loadSql");
 const mapping_1 = require("./mapping");
+const twoWaySql_1 = require("./twoWaySql");
 const txInterceptor_1 = require("../aop/txInterceptor");
 /**
  * キャメルケースの文字列をスネークケースに変換する
@@ -151,38 +152,45 @@ class AutoSqlGenerator {
 exports.AutoSqlGenerator = AutoSqlGenerator;
 /**
  * SQL-first と自動クエリ生成のハイブリッド実行ヘルパー
- * SQLファイルが存在すればそれを実行し、存在しなければメソッド名規約からSQLを自動生成する
+ * SQLファイルが存在すれば 2-way SQL として評価・実行し、存在しなければメソッド名規約からSQLを自動生成する
  */
 async function executeAutoOrFileQuery(options) {
-    const { db, daoName, methodName, sqlRelativePath, args, entityClass } = options;
+    const { db, daoName, methodName, sqlRelativePath, args, paramNames, namedParams, entityClass } = options;
     const effectiveDb = (0, txInterceptor_1.getCurrentTxConnection)() || db;
+    const dialect = effectiveDb.dialect || dialect_1.defaultDialect;
     let sql;
     let params = args;
     let queryType = "selectOne";
-    // 1. SQL ファイルが存在するか確認 (SQL-first 優先)
+    // 1. SQL ファイルが存在するか確認 (SQL-first 優先 + S2Dao 2-way SQL 評価)
     if (sqlRelativePath) {
         try {
-            sql = (0, loadSql_1.loadSql)(sqlRelativePath);
-            // パラメータ置換 (シンプルな配列渡しまたは単一値)
-            params = args.length === 1 ? args[0] : args;
+            const rawSql = (0, loadSql_1.loadSql)(sqlRelativePath);
+            const context = (0, twoWaySql_1.buildTwoWaySqlContext)(args, paramNames, namedParams);
+            const evaluated = (0, twoWaySql_1.evaluateTwoWaySql)(rawSql, context, dialect);
+            sql = evaluated.sql;
+            params = evaluated.params;
         }
-        catch {
-            // 見つからなければ自動生成へフォールバック
-            sql = undefined;
+        catch (err) {
+            // ファイルが存在しない場合のみ自動生成へフォールバック
+            if (err && typeof err.message === "string" && err.message.startsWith("SQL file not found:")) {
+                sql = undefined;
+            }
+            else {
+                throw err;
+            }
         }
     }
     // 2. SQL ファイルが無ければ規約から自動生成 (方言を db インスタンスから取得)
     if (!sql) {
         const tableName = inferTableName(daoName);
-        const dialect = effectiveDb.dialect || dialect_1.defaultDialect;
         const gen = AutoSqlGenerator.generate(tableName, methodName, args, dialect);
         sql = gen.sql;
         params = gen.params;
         queryType = gen.type;
     }
     else {
-        // SQL ファイルからの場合、戻り値の型判定
-        if (/^(?:update|insert|delete)/i.test(methodName)) {
+        // SQL ファイルからの場合、メソッド名・SQL種別から実行種別を判定
+        if (/^(?:update|insert|delete)/i.test(methodName) || /^\s*(?:INSERT|UPDATE|DELETE)\b/i.test(sql)) {
             queryType = "execute";
         }
         else if (/(?:All|List)$/i.test(methodName)) {

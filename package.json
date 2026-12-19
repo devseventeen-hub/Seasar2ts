@@ -27,6 +27,8 @@
   ],
   "overrides": {
     "tinypool": "^2.1.2",
+    "lodash": "^4.18.1",
+    "lodash-es": "^4.18.1",
     "@ts-morph/common": {
       "minimatch": "^11.0.8"
     }
